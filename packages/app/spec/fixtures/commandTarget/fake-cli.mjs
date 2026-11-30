@@ -57,7 +57,7 @@
 //                                                  directory on Windows, a symlink elsewhere
 //
 // BATCH-69 `stop_when` mode.
-//   fake-cli.mjs stream <transcript> <dir> [prompt]
+//   fake-cli.mjs stream <transcript> <dir> [prompt | ignore-term]
 //                                                  write its pid to <dir>/pid, then print the
 //                                                  transcript a line at a time. Before each line
 //                                                  that carries a tool_result it waits 300ms and
@@ -190,7 +190,9 @@ if (mode === 'edit-shared') {
   symlinkSync(target, path, type);
   answer('done');
 } else if (mode === 'stream') {
-  const [file, dir] = rest;
+  const [file, dir, flag] = rest;
+  // `ignore-term` (with no prompt): survive SIGTERM, so only the SIGKILL that follows ends it.
+  if (flag === 'ignore-term') process.on('SIGTERM', () => {});
   writeFileSync(join(dir, 'pid'), String(process.pid));
   const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
   for (const [index, line] of lines.entries()) {

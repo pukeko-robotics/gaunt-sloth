@@ -30,7 +30,8 @@ const { writeEvalOutput } = await import('@gaunt-sloth/batch/evalOutput.js');
 const { createTextReporter } = await import('@gaunt-sloth/batch/reporters/textReporter.js');
 const { decodeClaudeStreamJson } =
   await import('@gaunt-sloth/batch/transcripts/claudeStreamJson.js');
-const { buildCommandRunCell } = await import('#src/commands/commandEvalRunner.js');
+const { buildCommandRunCell, runCommandProcess } =
+  await import('#src/commands/commandEvalRunner.js');
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FAKE_CLI = resolve(HERE, 'fixtures/commandTarget/fake-cli.mjs');
@@ -220,6 +221,32 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
     const { byId } = await run(suite);
     expect(byId['in-workspace']).toMatchObject({ verdict: 'PASS', outcome: 'stopped' });
     expect(byId['in-workspace'].reasons).toEqual([]);
+  }, 30_000);
+});
+
+describe('stop_when — the stop and the timeout', () => {
+  it('a stop owns the run: a timeout falling while the stopped tree is still dying is not reported', async () => {
+    // The agent ignores SIGTERM, so the stopped tree lives through the 3 s grace until SIGKILL.
+    // The 2 s timeout falls inside that window and must neither fire nor mark the run timed out.
+    const dir = markerDir('stop-owns');
+    const { createStopObserver } =
+      await import('@gaunt-sloth/batch/transcripts/stopWhenObserver.js');
+    const { readClaudeStreamJsonLine } =
+      await import('@gaunt-sloth/batch/transcripts/claudeStreamJson.js');
+    const result = await runCommandProcess({
+      argv: [process.execPath, FAKE_CLI, 'stream', unfinishedCapture(), dir, 'ignore-term'],
+      prompt: '',
+      promptDelivery: 'none',
+      timeoutMs: 2_000,
+      cwd: scratch,
+      env: process.env,
+      stopObserver: createStopObserver([{ tool: 'Read' }], {
+        readLine: readClaudeStreamJsonLine,
+      }),
+    });
+    expect(result.stop?.tool).toBe('Read');
+    expect(result.timedOut).toBe(false);
+    expect(await processGone(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(true);
   }, 30_000);
 });
 
