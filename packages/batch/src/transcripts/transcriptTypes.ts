@@ -33,6 +33,14 @@
  * error naming the decoder, never read as `success`. A non-string `outcomeReason` is ignored in
  * favour of a generic sentence.
  *
+ * ## A run gth stopped (BATCH-69)
+ *
+ * The one run graded without a terminal result is one that gth itself ended at a `stop_when` call.
+ * It is not decoded by the function above, which would rightly throw: a built-in decoder that
+ * supports the key provides a {@link StoppableTranscriptDecoder}, whose `decodeStopped` reads the
+ * output up to the stop. A custom decoder has no such form, and the suite parser refuses
+ * `stop_when` for it, so for a custom decoder the rule above holds without exception.
+ *
  * @module
  */
 
@@ -105,3 +113,22 @@ export interface DecodedTranscript {
  * `target.transcript`.
  */
 export type TranscriptDecoder = (stdout: string) => DecodedTranscript;
+
+/**
+ * BATCH-69 — what one line of a streaming transcript says about tool calls: a call the agent
+ * requested (with its live, uncapped argument text) or the result of an earlier call, by id.
+ * Internal to the built-in decoders that support `stop_when`; not part of the custom-decoder
+ * contract, which stays a function of the whole stdout.
+ */
+export type TranscriptLineEvent =
+  { kind: 'call'; name: string; id?: string; args: string } | { kind: 'result'; callId: string };
+
+/**
+ * BATCH-69 — what a built-in decoder provides to support `stop_when`: a per-line reader for the
+ * stop observer, and a decoder for the output of a run the stop ended, which has no terminal line
+ * and must not be reported as cut off.
+ */
+export interface StoppableTranscriptDecoder {
+  readLine: (line: string) => TranscriptLineEvent[];
+  decodeStopped: (stdout: string) => DecodedTranscript;
+}

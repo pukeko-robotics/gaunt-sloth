@@ -27,6 +27,25 @@
  * on Windows a surviving grandchild can keep the pipes open and `'close'` never fires, which is the
  * EXT-15 hang. A timed-out case is a harness error (`ok: false`), never a FAIL.
  *
+ * ## Stopping at a chosen call (BATCH-69)
+ *
+ * A case with a `stop_when` list is ended by gth once a matching call's result has arrived (the
+ * rule is `stopWhenObserver.ts`'s), through the SAME kill ladder as the timeout: the tree is sent
+ * SIGTERM, then SIGKILL, and the run settles without waiting for `'close'`. The observer that fires
+ * the kill sets {@link CommandRunResult.stop}, and everything downstream reads that field alone,
+ * never the exit code or signal: on POSIX the stopped process usually dies of SIGTERM (no exit
+ * code), but on Windows `taskkill /T /F` leaves a numeric one, and a fast agent may have exited by
+ * itself before the kill landed.
+ *
+ * **Whichever of the stop and the timeout fires first wins.** A stop clears the timeout timer, and
+ * once the timeout has fired the observer is no longer fed, so a run is never both. A run that
+ * never matches is therefore still killed and reported by its timeout, as before.
+ *
+ * **A stopped run is graded** on the output up to the stop and on its workspace, whatever the exit
+ * code, and needs no `grade_when` opt-in: the stop is gth's own deliberate end, not a limit the
+ * agent ran into. It is the one exception to the two rules below that a run with no terminal result
+ * and a run killed by a signal are never graded; every other kill still makes a harness error.
+ *
  * ## Harness errors
  *
  * A run that times out, cannot be started, exits non-zero, or prints a transcript the decoder
@@ -38,7 +57,8 @@
  * BATCH-62 — the one opt-out is `grade_when`: a run whose decoder reports an early ending the case
  * lists (a `--max-turns` cap, say) is graded on the transcript it produced, whatever the exit code,
  * and carries that `outcome` into its result. A decoder throw, a timeout and a signal kill are never
- * graded. See `gradedEnding`.
+ * graded. See `gradedEnding`. The single exception is a run gth stopped at a `stop_when` call
+ * (BATCH-69, above), which is graded although it was killed and printed no terminal result.
  *
  * ## Workspaces (BATCH-58)
  *
@@ -76,9 +96,18 @@ import type {
 import type { DecodedTranscript, TranscriptDecoder } from '@gaunt-sloth/batch';
 import {
   isTranscriptDecoderModulePath,
+  resolveStoppableTranscriptDecoder,
   resolveTranscriptDecoder,
 } from '@gaunt-sloth/batch/transcripts/registry.js';
-import { COMMAND_TARGET_DEFAULT_TIMEOUT_MS } from '@gaunt-sloth/batch/evalTypes.js';
+import {
+  createStopObserver,
+  type StopObserver,
+  type StopObserverStop,
+} from '@gaunt-sloth/batch/transcripts/stopWhenObserver.js';
+import {
+  COMMAND_TARGET_DEFAULT_TIMEOUT_MS,
+  STOP_WHEN_OUTCOME as STOPPED_OUTCOME,
+} from '@gaunt-sloth/batch/evalTypes.js';
 import { killProcessGroup } from '@gaunt-sloth/agent/tools/GthDevToolkit.js';
 import { capToolResultText, TOOL_RESULT_CONTENT_CAP } from '@gaunt-sloth/core/core/runStats.js';
 import { importExternalFile } from '@gaunt-sloth/core/utils/fileUtils.js';
@@ -120,16 +149,30 @@ export interface CommandSpawnRequest {
   cwd: string;
   /** The child's environment. */
   env: NodeJS.ProcessEnv;
+  /**
+   * BATCH-69 — the case's `stop_when` observer, fed every stdout chunk. When it reports a stop, the
+   * process tree is ended through the timeout's kill ladder and the result carries
+   * {@link CommandRunResult.stop}. Absent for a case without `stop_when` and for workspace steps.
+   */
+  stopObserver?: StopObserver;
 }
 
 /** What one start produced. */
 export interface CommandRunResult {
+  /** Everything the command printed to stdout, including anything after a stop. */
   stdout: string;
   stderr: string;
   /** The exit code, or `null` when the child was killed by a signal or never reported one. */
   exitCode: number | null;
   /** `true` when the timeout fired and the tree was killed. */
   timedOut: boolean;
+  /**
+   * BATCH-69 — set when a `stop_when` call ended the run, and only by the code that fired that kill
+   * (coordinator ruling 2: never inferred from the exit code or signal). `tool` is the matching
+   * call's name; `stdout` is the output up to and including the line that completed the stop, which
+   * is what gets graded. Never set together with {@link timedOut}.
+   */
+  stop?: { tool: string; stdout: string };
 }
 
 /** The spawn seam — {@link runCommandProcess} in production, a fake in tests. */
@@ -228,6 +271,7 @@ export function runCommandProcess(request: CommandSpawnRequest): Promise<Command
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let timedOut = false;
+    let stop: StopObserverStop | undefined;
     let settled = false;
     const timers: ReturnType<typeof setTimeout>[] = [];
 
@@ -236,15 +280,61 @@ export function runCommandProcess(request: CommandSpawnRequest): Promise<Command
       settled = true;
       liveChildren.delete(child);
       for (const timer of timers) clearTimeout(timer);
+      const allStdout = Buffer.concat(stdout);
       resolvePromise({
-        stdout: Buffer.concat(stdout).toString('utf8'),
+        stdout: allStdout.toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
         exitCode,
         timedOut,
+        ...(stop !== undefined
+          ? {
+              stop: {
+                tool: stop.tool,
+                stdout: allStdout.subarray(0, stop.stdoutBytes).toString('utf8'),
+              },
+            }
+          : {}),
       });
     };
 
-    child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk));
+    /**
+     * End the tree: SIGTERM, then SIGKILL after the grace, then settle even if `'close'` never
+     * comes. A grandchild that outlived the kill can hold the pipes open, and waiting on them is the
+     * hang the timeout exists to prevent. Used by the timeout and by a BATCH-69 stop alike.
+     */
+    const killTree = (): void => {
+      killProcessGroup(child, 'SIGTERM');
+      timers.push(
+        setTimeout(() => {
+          killProcessGroup(child, 'SIGKILL');
+          timers.push(
+            setTimeout(() => {
+              child.stdout?.destroy();
+              child.stderr?.destroy();
+              finish(null);
+            }, SETTLE_AFTER_KILL_MS)
+          );
+        }, KILL_GRACE_MS)
+      );
+    };
+
+    const timeoutTimer = setTimeout(() => {
+      // A stop that already fired owns the run; see the module docblock ("whichever fires first").
+      if (stop !== undefined) return;
+      timedOut = true;
+      killTree();
+    }, request.timeoutMs);
+    timers.push(timeoutTimer);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      stdout.push(chunk);
+      if (request.stopObserver === undefined || timedOut || stop !== undefined || settled) return;
+      stop = request.stopObserver.push(chunk);
+      if (stop !== undefined) {
+        clearTimeout(timeoutTimer);
+        killTree();
+      }
+    });
     child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
     child.on('error', (error) => {
       if (settled) return;
@@ -261,27 +351,6 @@ export function runCommandProcess(request: CommandSpawnRequest): Promise<Command
       child.stdin.on('error', () => undefined);
       child.stdin.end(request.prompt, 'utf8');
     }
-
-    timers.push(
-      setTimeout(() => {
-        timedOut = true;
-        killProcessGroup(child, 'SIGTERM');
-        timers.push(
-          setTimeout(() => {
-            killProcessGroup(child, 'SIGKILL');
-            // Settle even if 'close' never comes: a grandchild that outlived the kill can hold the
-            // pipes open, and waiting on them is the hang the timeout exists to prevent.
-            timers.push(
-              setTimeout(() => {
-                child.stdout?.destroy();
-                child.stderr?.destroy();
-                finish(null);
-              }, SETTLE_AFTER_KILL_MS)
-            );
-          }, KILL_GRACE_MS)
-        );
-      }, request.timeoutMs)
-    );
   });
 }
 
@@ -382,6 +451,11 @@ export function transcriptFileBase(cell: Pick<MatrixCell, 'id' | 'run'>): string
  * error. Both are written exactly as captured, with no header, so a kept stdout can be fed straight
  * back to a decoder. {@link runCommandProcess} keeps all of both streams, so nothing in either file
  * was cut; the 600-character stderr tail is only what a harness-error reason quotes.
+ *
+ * BATCH-69 — for a run a `stop_when` call ended, the file still holds everything the command
+ * printed, including anything after the stop line before the kill landed; only the output up to
+ * that line was graded. It has no final `result` line, so `claude-stream-json` alone would reject
+ * it as cut off: that is the stop, not a fault.
  */
 export function writeCommandTranscript(
   outputDir: string,
@@ -521,10 +595,87 @@ export function buildCommandRunCell(
    *
    * A decoder THROW is never graded either, whatever the list says (it never reaches here): output
    * without a terminal result is not a run that ended on anything.
+   *
+   * BATCH-69 — a run gth stopped at a `stop_when` call never reaches here either: it is graded by
+   * `gradeStoppedRun` before any of this, on the flag the stop set, so the null exit code of a
+   * SIGTERM'd process cannot turn it into a harness error.
    */
   function gradedEnding(outcome: string, caseId: string, exitCode: number | null): boolean {
     if (exitCode === null) return false;
     return gradeWhen.get(caseId)?.has(outcome) === true;
+  }
+
+  const stopWhen = new Map(
+    suite.cases.flatMap((evalCase) =>
+      evalCase.stopWhen !== undefined ? [[evalCase.id, evalCase.stopWhen] as const] : []
+    )
+  );
+  // The parser refuses `stop_when` for a decoder without stop support; this is the runner's own
+  // backstop, so a suite built some other way can never carry a list that silently stops nothing.
+  const stoppable = resolveStoppableTranscriptDecoder(target.transcript);
+  if (stopWhen.size > 0 && stoppable === undefined) {
+    throw new Error(
+      `transcript decoder "${target.transcript}" cannot stop a run, but case ` +
+        `"${[...stopWhen.keys()][0]}" has a stop_when list`
+    );
+  }
+
+  /**
+   * BATCH-69 — grade a run that a `stop_when` call ended. It is reached before the timeout, exit
+   * code and decoder checks, because none of them apply: the process was killed by gth on purpose
+   * (so its exit code or signal says nothing about the agent), and the output has no terminal line
+   * by construction. The decoder's stop form reads the output up to the stop; a throw from it (a
+   * result for a call that was never declared) is still a harness error.
+   *
+   * The run carries `outcome: "stopped"` and `stoppedOn` (the call's name), which the report prints
+   * as `(stopped on Edit)`. It has no cost and no token counts: Claude Code reports both only on its
+   * final `result` line, so the cost line counts the case as unreported rather than as free.
+   */
+  function gradeStoppedRun(
+    run: CommandRunResult & { stop: NonNullable<CommandRunResult['stop']> },
+    withStderr: (reason: string) => string
+  ): CellRunOutcome {
+    let decoded: DecodedTranscript;
+    try {
+      decoded = stoppable!.decodeStopped(run.stop.stdout);
+    } catch (error) {
+      return {
+        ok: false,
+        error: withStderr(
+          `the run was stopped on "${run.stop.tool}", but transcript "${target.transcript}" ` +
+            `could not be decoded: ${error instanceof Error ? error.message : String(error)}`
+        ),
+      };
+    }
+    return {
+      ok: true,
+      outcome: STOPPED_OUTCOME,
+      stoppedOn: run.stop.tool,
+      answer: decoded.answer,
+      ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
+    };
+  }
+
+  /**
+   * BATCH-69 — a graded run that ended WITHOUT being stopped fails when any of the case's effective
+   * `stop_when` entries sets `required: true`; every other entry lets it be graded as a finished
+   * run. The failure rides the `ok: true` outcome (see `CellRunOutcome.stopWhenFailures`), so the
+   * case FAILs with exit 1 rather than becoming a harness error: the agent ran to its end without
+   * making the call, which is the agent's result. A stopped run satisfies the whole list, whichever
+   * entry stopped it. A run that timed out or could not be decoded is a harness error as before and
+   * never gets here.
+   */
+  function withRequiredStops(caseId: string, outcome: CellRunOutcome): CellRunOutcome {
+    const required = (stopWhen.get(caseId) ?? []).filter((entry) => entry.required === true);
+    if (!outcome.ok || required.length === 0) return outcome;
+    return {
+      ...outcome,
+      stopWhenFailures: required.map(
+        (entry) =>
+          `stop_when (tool "${entry.tool}"${entry.path !== undefined ? `, path "${entry.path}"` : ''}, ` +
+          'required): the run ended without a matching call, so it was never stopped'
+      ),
+    };
   }
 
   const runAndDecode = async (
@@ -534,6 +685,7 @@ export function buildCommandRunCell(
     childEnv: NodeJS.ProcessEnv
   ): Promise<CellRunOutcome> => {
     let run: CommandRunResult;
+    const entries = stopWhen.get(cell.id);
     try {
       run = await spawnCommand({
         argv: target.argv,
@@ -542,6 +694,10 @@ export function buildCommandRunCell(
         timeoutMs,
         cwd,
         env: childEnv,
+        // One observer per run: a repeated case's runs must not share what an earlier run saw.
+        ...(entries !== undefined && stoppable !== undefined
+          ? { stopObserver: createStopObserver(entries, stoppable) }
+          : {}),
       });
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -552,6 +708,8 @@ export function buildCommandRunCell(
     const stderrTail = tail(run.stderr);
     const withStderr = (reason: string): string =>
       stderrTail ? `${reason}; stderr: ${stderrTail}` : reason;
+
+    if (run.stop !== undefined) return gradeStoppedRun({ ...run, stop: run.stop }, withStderr);
 
     if (run.timedOut) {
       return {
@@ -619,7 +777,7 @@ export function buildCommandRunCell(
       decoded?.outcome !== undefined && decoded.outcome !== 'success' ? decoded.outcome : undefined;
     if (decoded !== undefined && outcome !== undefined) {
       if (gradedEnding(outcome, cell.id, run.exitCode)) {
-        return {
+        return withRequiredStops(cell.id, {
           ok: true,
           outcome,
           answer: decoded.answer,
@@ -627,7 +785,7 @@ export function buildCommandRunCell(
           ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
           ...cost,
           ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
-        };
+        });
       }
       const reason: unknown = decoded.outcomeReason;
       decodeError =
@@ -651,14 +809,14 @@ export function buildCommandRunCell(
       };
     }
 
-    return {
+    return withRequiredStops(cell.id, {
       ok: true,
       answer: decoded.answer,
       ...(decoded.tokensInput !== undefined ? { tokensInput: decoded.tokensInput } : {}),
       ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
       ...cost,
       ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
-    };
+    });
   };
 
   return async (cell) => {

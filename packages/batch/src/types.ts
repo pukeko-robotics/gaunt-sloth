@@ -163,6 +163,20 @@ export interface CellRunOutcome {
    */
   outcome?: string;
   /**
+   * BATCH-69 — the name of the call a `stop_when` entry stopped the run on, set only by the
+   * `command` runner, only together with `outcome: "stopped"`, and only on an `ok: true` outcome.
+   * The eval runner copies it onto the case result.
+   */
+  stoppedOn?: string;
+  /**
+   * BATCH-69 — the `required: true` `stop_when` entries of a graded run that ended without being
+   * stopped, one reason each, set only by the `command` runner and only on an `ok: true` outcome.
+   * Added to the cell's `reasons` like {@link workspaceFailures}, and for the same reason they ride
+   * an `ok: true` outcome: an agent that never made the call is the agent's result, not a harness
+   * error.
+   */
+  stopWhenFailures?: string[];
+  /**
    * BATCH-59 — the case's workspace assertions that did not hold (`file_contains`,
    * `must_not_exist`, `after`), one reason each, set only by the `command` runner and only on an
    * `ok: true` outcome. The eval runner adds them to the cell's `reasons`, so they FAIL the cell

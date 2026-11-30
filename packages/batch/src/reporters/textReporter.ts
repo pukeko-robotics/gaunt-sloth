@@ -1,5 +1,9 @@
 import { display, displaySuccess, displayWarning } from '@gaunt-sloth/core/utils/consoleUtils.js';
-import { frameUntrustedText, frameWidthFor } from '@gaunt-sloth/core/core/shell/framing.js';
+import {
+  frameUntrustedText,
+  frameWidthFor,
+  neutralizeToOneLine,
+} from '@gaunt-sloth/core/core/shell/framing.js';
 import { stdout } from '@gaunt-sloth/core/utils/systemUtils.js';
 import type { EvalCaseResult, EvalSuiteSummary } from '#src/evalTypes.js';
 import type { EvalReporter, EvalRunContext } from '#src/reporters/reporterTypes.js';
@@ -26,8 +30,15 @@ function describeRuns(result: EvalCaseResult): string {
 }
 
 /** BATCH-62 — ` (ended on error_max_turns)` for a run graded under `grade_when` that did not end in
- * `success`, so a capped run is never read as a finished one; nothing for a finished run. */
+ * `success`, so a capped run is never read as a finished one; nothing for a finished run.
+ * BATCH-69 — ` (stopped on Edit)` for a run a `stop_when` call ended, read from `stoppedOn` rather
+ * than from the outcome string, which a custom decoder could also name `stopped`. The name is the
+ * agent's (an MCP server names its own tools), so it is neutralised to one line before it reaches
+ * the terminal. */
 function describeOutcome(result: EvalCaseResult): string {
+  if (result.stoppedOn !== undefined) {
+    return ` (stopped on ${neutralizeToOneLine(result.stoppedOn)})`;
+  }
   return result.outcome !== undefined ? ` (ended on ${result.outcome})` : '';
 }
 

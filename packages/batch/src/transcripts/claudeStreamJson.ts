@@ -78,7 +78,9 @@
 import type {
   DecodedToolCall,
   DecodedToolResult,
+  DecodedTranscript,
   TranscriptDecoder,
+  TranscriptLineEvent,
 } from '#src/transcripts/transcriptTypes.js';
 
 /** The built-in name this decoder registers under. */
@@ -110,8 +112,16 @@ function numberOr0(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
-/** Decode Claude Code `stream-json` output. See the module docblock for what is read and why. */
-export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
+/** What one pass over a stream-json transcript found, before the terminal line is judged. */
+interface ScannedTranscript {
+  toolCalls: DecodedToolCall[];
+  toolResults: DecodedToolResult[];
+  lastText: string | undefined;
+  result: JsonObject | undefined;
+}
+
+/** Read every line the module docblock lists; the terminal `result` line is returned, not judged. */
+function scanClaudeStreamJson(stdout: string): ScannedTranscript {
   const toolCalls: DecodedToolCall[] = [];
   const toolResults: DecodedToolResult[] = [];
   const callNames = new Map<string, string>();
@@ -119,15 +129,8 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
   let result: JsonObject | undefined;
 
   for (const rawLine of stdout.split(/\r?\n/)) {
-    const text = rawLine.trim();
-    if (!text) continue;
-    let line: unknown;
-    try {
-      line = JSON.parse(text);
-    } catch {
-      continue;
-    }
-    if (!isObject(line)) continue;
+    const line = parseLine(rawLine);
+    if (line === undefined) continue;
 
     if (line.type === 'assistant') {
       for (const block of contentBlocks(line)) {
@@ -166,6 +169,25 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
       result = line;
     }
   }
+  return { toolCalls, toolResults, lastText, result };
+}
+
+/** One line as a JSON object, or `undefined` for a blank line, non-JSON text or a non-object. */
+function parseLine(rawLine: string): JsonObject | undefined {
+  const text = rawLine.trim();
+  if (!text) return undefined;
+  let line: unknown;
+  try {
+    line = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  return isObject(line) ? line : undefined;
+}
+
+/** Decode Claude Code `stream-json` output. See the module docblock for what is read and why. */
+export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
+  const { toolCalls, toolResults, lastText, result } = scanClaudeStreamJson(stdout);
 
   if (result === undefined) {
     throw new Error(
@@ -203,3 +225,56 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
     ...(costUsd !== undefined ? { costUsd } : {}),
   };
 };
+
+/**
+ * BATCH-69 — decode the transcript of a run that a `stop_when` entry stopped. The runner passes
+ * only the output up to and including the line that completed the stop, so there is no `result`
+ * line, and that is expected rather than a cut-off: the stop was gth's deliberate end, and this is
+ * what keeps the missing line from being reported as a harness error. Everything else is read as
+ * {@link decodeClaudeStreamJson} reads it.
+ *
+ * - **The answer is the last assistant text block**, or `''`; there is no `result` string.
+ * - **No tokens and no cost.** Both come only from the `result` line, which a stopped run never
+ *   prints, so the case counts as unreported in the cost line rather than as free.
+ * - **No `outcome`.** The runner sets the stop's own outcome; this decoder did not see an ending.
+ *
+ * A `result` line in the snapshot cannot occur (the stop completes on a `user` line, and the
+ * snapshot ends there); if one ever did, it is ignored, because the stop is what ended the run.
+ * A `tool_result` for an undeclared call still throws, as it does for a finished run.
+ */
+export function decodeStoppedClaudeStreamJson(stdout: string): DecodedTranscript {
+  const { toolCalls, toolResults, lastText } = scanClaudeStreamJson(stdout);
+  return { answer: lastText ?? '', toolCalls, toolResults };
+}
+
+/**
+ * BATCH-69 — what one stream-json line says about tool calls, for the `stop_when` observer: each
+ * `tool_use` block of an `assistant` line as a call (its id, name and LIVE argument text, uncapped),
+ * and each `tool_result` block of a `user` line as the id of the call it answers. Subagent lines
+ * are read like the main agent's, as the decoder reads them. Any other line yields nothing.
+ */
+export function readClaudeStreamJsonLine(rawLine: string): TranscriptLineEvent[] {
+  const line = parseLine(rawLine);
+  if (line === undefined) return [];
+  const events: TranscriptLineEvent[] = [];
+  if (line.type === 'assistant') {
+    for (const block of contentBlocks(line)) {
+      if (block.type === 'tool_use' && typeof block.name === 'string' && block.name) {
+        const id = typeof block.id === 'string' && block.id ? block.id : undefined;
+        events.push({
+          kind: 'call',
+          name: block.name,
+          ...(id ? { id } : {}),
+          args: payloadText(block.input ?? {}) ?? '{}',
+        });
+      }
+    }
+  } else if (line.type === 'user') {
+    for (const block of contentBlocks(line)) {
+      if (block.type === 'tool_result' && typeof block.tool_use_id === 'string') {
+        events.push({ kind: 'result', callId: block.tool_use_id });
+      }
+    }
+  }
+  return events;
+}

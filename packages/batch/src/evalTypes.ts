@@ -421,6 +421,12 @@ export interface StopWhenEntry {
 }
 
 /**
+ * BATCH-69 — the `outcome` of a run a `stop_when` call ended, in the case result and its JSON. The
+ * matching call's name travels beside it as `stoppedOn`, which is what the text report reads.
+ */
+export const STOP_WHEN_OUTCOME = 'stopped';
+
+/**
  * One `tool_trajectory` assertion (BATCH-54): the ORDER the run's tools were called in, graded
  * against the run's (or turn's) `toolCalls`. Each pattern (exact or glob, `must_call`'s matcher)
  * consumes one call. Not strict, the patterns must match an ordered subsequence of the calls; strict,

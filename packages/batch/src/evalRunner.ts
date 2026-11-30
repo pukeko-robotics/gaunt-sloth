@@ -887,6 +887,8 @@ async function gradeUnit(
   // still existed (it is removed before this runs); their failures join the same `reasons`, so they
   // drive the same PASS/FAIL/exit contract as every other assertion.
   reasons.push(...(cellResult.workspaceFailures ?? []));
+  // BATCH-69 — a `required` stop that never fired fails the case the same way.
+  reasons.push(...(cellResult.stopWhenFailures ?? []));
 
   // A cell PASSES iff nothing was recorded against it: every applicable block's deterministic
   // checks, tool-trace checks, and judge all passed (a passing judge appends no reason). For a
@@ -900,6 +902,8 @@ async function gradeUnit(
     // BATCH-62 — a run graded under `grade_when` says how it ended, beside `sutOk`, so a reader of
     // the JSON cannot take a capped run for a finished one. Omitted for a finished run.
     ...(cellResult.outcome !== undefined ? { outcome: cellResult.outcome } : {}),
+    // BATCH-69 — and a run a `stop_when` call ended names that call.
+    ...(cellResult.stoppedOn !== undefined ? { stoppedOn: cellResult.stoppedOn } : {}),
     checks: { passed: deterministicFailures.length === 0, failures: deterministicFailures },
     judge: judgeOutcome,
     reasons,

@@ -2,6 +2,7 @@ import { toolNameMatchesPattern } from '@gaunt-sloth/core/utils/toolMatching.js'
 
 import type {
   EvalExpectation,
+  StopWhenEntry,
   ToolCallJsonPathCheck,
   ToolTrajectoryCheck,
 } from '#src/evalTypes.js';
@@ -180,6 +181,33 @@ function checkToolCallJsonPath(
     }
   }
   return reasons.size === 0 ? undefined : `${label}: ${[...reasons].join('; ')}`;
+}
+
+/**
+ * BATCH-69 — whether ONE call satisfies a `stop_when` entry: its name matches the entry's `tool`
+ * pattern (`must_call`'s matcher) and, when the entry has a `path`, its arguments satisfy the path
+ * check exactly as one call is judged for `tool_call_json_path` ({@link evaluateCallAgainstCheck},
+ * the evaluator shared with `tool_result_json_path`). An entry without a `path` matches any call to
+ * a matching tool.
+ *
+ * `args` is the call's live, UNCAPPED argument text as the transcript streamed it. It is never the
+ * recorded `ToolCallRecord` copy, which is cut at `toolResultCaptureMaxBytes` and dropped unless
+ * `evalToolCallArgs` is set: matched against that, a `path:` entry could quietly never fire and the
+ * case would be graded as a finished run. Here no truncation flag is ever set, so the cap's failure
+ * reason cannot arise.
+ */
+export function callSatisfiesStopEntry(
+  call: { name: string; args: string },
+  entry: StopWhenEntry
+): boolean {
+  if (!toolNameMatchesPattern(call.name, entry.tool)) return false;
+  if (entry.path === undefined) return true;
+  const check: ToolCallJsonPathCheck = { tool: entry.tool, path: entry.path };
+  if (entry.equals !== undefined) check.equals = entry.equals;
+  if (entry.contains !== undefined) check.contains = entry.contains;
+  if (entry.matches !== undefined) check.matches = entry.matches;
+  if (entry.present === false) check.present = false;
+  return evaluateCallAgainstCheck({ name: call.name, args: call.args }, check) === undefined;
 }
 
 function evaluateCallAgainstCheck(

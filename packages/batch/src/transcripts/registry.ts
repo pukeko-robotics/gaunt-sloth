@@ -9,8 +9,16 @@
  *
  * @module
  */
-import { CLAUDE_STREAM_JSON, decodeClaudeStreamJson } from '#src/transcripts/claudeStreamJson.js';
-import type { TranscriptDecoder } from '#src/transcripts/transcriptTypes.js';
+import {
+  CLAUDE_STREAM_JSON,
+  decodeClaudeStreamJson,
+  decodeStoppedClaudeStreamJson,
+  readClaudeStreamJsonLine,
+} from '#src/transcripts/claudeStreamJson.js';
+import type {
+  StoppableTranscriptDecoder,
+  TranscriptDecoder,
+} from '#src/transcripts/transcriptTypes.js';
 
 const BUILTIN_DECODERS: Record<string, TranscriptDecoder> = {
   [CLAUDE_STREAM_JSON]: decodeClaudeStreamJson,
@@ -26,16 +34,28 @@ export function builtInTranscriptDecoderNames(): string[] {
  * `stop_when` call. Only a built-in is listed: a custom decoder module is a function of the whole
  * stdout with no streaming form, and the suite parser refuses `stop_when` for it.
  */
-const STOPPABLE_DECODERS: ReadonlySet<string> = new Set([CLAUDE_STREAM_JSON]);
+const STOPPABLE_DECODERS: Readonly<Record<string, StoppableTranscriptDecoder>> = {
+  [CLAUDE_STREAM_JSON]: {
+    readLine: readClaudeStreamJsonLine,
+    decodeStopped: decodeStoppedClaudeStreamJson,
+  },
+};
 
 /** BATCH-69 — the names of the decoders that support `stop_when`, for error messages. */
 export function stoppableTranscriptDecoderNames(): string[] {
-  return [...STOPPABLE_DECODERS];
+  return Object.keys(STOPPABLE_DECODERS);
 }
 
 /** BATCH-69 — whether the decoder `spec` names can stop a run at a `stop_when` call. */
 export function transcriptDecoderCanStop(spec: string): boolean {
-  return STOPPABLE_DECODERS.has(spec);
+  return Object.hasOwn(STOPPABLE_DECODERS, spec);
+}
+
+/** BATCH-69 — the stop support of the decoder `spec` names, or `undefined` when it has none. */
+export function resolveStoppableTranscriptDecoder(
+  spec: string
+): StoppableTranscriptDecoder | undefined {
+  return Object.hasOwn(STOPPABLE_DECODERS, spec) ? STOPPABLE_DECODERS[spec] : undefined;
 }
 
 /**

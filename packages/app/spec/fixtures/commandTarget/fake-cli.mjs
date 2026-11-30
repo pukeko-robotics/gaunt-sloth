@@ -55,6 +55,17 @@
 //                                                  make <path> a link to <target>, as an agent
 //                                                  would during its run: a junction for a
 //                                                  directory on Windows, a symlink elsewhere
+//
+// BATCH-69 `stop_when` mode.
+//   fake-cli.mjs stream <transcript> <dir> [prompt]
+//                                                  write its pid to <dir>/pid, then print the
+//                                                  transcript a line at a time. Before each line
+//                                                  that carries a tool_result it waits 300ms and
+//                                                  writes <dir>/alive-before-line-<n> (1-based),
+//                                                  proving it was still running after the call was
+//                                                  printed. After the last line it writes
+//                                                  <dir>/finished and never exits, so only a kill
+//                                                  ends it.
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -178,6 +189,21 @@ if (mode === 'edit-shared') {
   const type = kind === 'dir' ? (process.platform === 'win32' ? 'junction' : 'dir') : 'file';
   symlinkSync(target, path, type);
   answer('done');
+} else if (mode === 'stream') {
+  const [file, dir] = rest;
+  writeFileSync(join(dir, 'pid'), String(process.pid));
+  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  for (const [index, line] of lines.entries()) {
+    if (line.includes('"tool_result"')) {
+      await new Promise((r) => setTimeout(r, 300));
+      writeFileSync(join(dir, `alive-before-line-${index + 1}`), '');
+    }
+    // Wait for each line to be flushed, so the runner sees lines in separate chunks as it would
+    // from a real agent.
+    await new Promise((r) => process.stdout.write(`${line}\n`, r));
+  }
+  writeFileSync(join(dir, 'finished'), '');
+  setInterval(() => {}, 1000);
 } else if (mode === 'replay') {
   replay(rest[0]);
 } else if (mode === 'exit') {
