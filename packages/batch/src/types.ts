@@ -169,6 +169,13 @@ export interface CellRunOutcome {
    */
   stoppedOn?: string;
   /**
+   * BATCH-69 — the name of the first call a `stop_when` entry matched, on any graded run where one
+   * did: a stopped run (beside {@link stoppedOn}) and a run that reached its own end before the
+   * stop could land. Set only by the `command` runner, only on an `ok: true` outcome; the eval
+   * runner copies it onto the case result.
+   */
+  stopWhenMatched?: string;
+  /**
    * BATCH-69 — the `required: true` `stop_when` entries of a graded run that ended without being
    * stopped, one reason each, set only by the `command` runner and only on an `ok: true` outcome.
    * Added to the cell's `reasons` like {@link workspaceFailures}, and for the same reason they ride

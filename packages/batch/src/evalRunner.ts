@@ -904,6 +904,10 @@ async function gradeUnit(
     ...(cellResult.outcome !== undefined ? { outcome: cellResult.outcome } : {}),
     // BATCH-69 — and a run a `stop_when` call ended names that call.
     ...(cellResult.stoppedOn !== undefined ? { stoppedOn: cellResult.stoppedOn } : {}),
+    // ...and every graded run on which a `stop_when` entry matched, stopped or not, names the call.
+    ...(cellResult.stopWhenMatched !== undefined
+      ? { stopWhenMatched: cellResult.stopWhenMatched }
+      : {}),
     checks: { passed: deterministicFailures.length === 0, failures: deterministicFailures },
     judge: judgeOutcome,
     reasons,

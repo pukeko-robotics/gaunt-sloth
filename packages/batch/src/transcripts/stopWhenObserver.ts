@@ -27,14 +27,24 @@
  *
  * - starts a new message (its id differs from the main agent's previous line, or it has none),
  * - holds no `tool_use` block, and
- * - arrives while no call seen so far is waiting for its result,
+ * - arrives while no call seen so far is waiting for its result.
  *
- * or the run's terminal `result` line. The stop is reported BEFORE that line: the graded output
- * ends with the last result of the turn that made the matching call. A new message that opens with
- * a `tool_use` is not a safe point, because that tool is already running: its call is outstanding
- * and the observer waits for the next safe point, so the stop can come a step late, but it never
- * kills a tool. With a thinking model the next message usually opens with a thinking line, which
- * stops the run one step after the match.
+ * The stop is reported BEFORE that line: the graded output ends with the last result of the turn
+ * that made the matching call.
+ *
+ * **The bound is "the first later step that does not open with a tool call", not "the next step".**
+ * A new message that opens with a `tool_use` is not a safe point, because that tool is already
+ * running: its call is outstanding and the observer waits for the next safe point. Each following
+ * message that opens directly with a call pushes the stop back one more step, so an agent that
+ * chains tool calls with no text or thinking between them can run to the end of the job. That is
+ * the price of never killing a tool halfway. (With a thinking model a message usually opens with a
+ * thinking line, which is a safe point.)
+ *
+ * **A match whose first safe point would be the run's own `result` line is not a stop.** That line
+ * means the agent has finished by itself, so there is nothing left to cut and nothing to save:
+ * the observer stops reading, reports no stop, and the run finishes and is graded as a finished
+ * run, with its cost, token counts and outcome. {@link StopObserver.matched} still names the call,
+ * which the runner reports beside the finished run.
  *
  * A subagent's lines (a non-null `parent_tool_use_id`) never make a safe point; its calls are
  * outstanding like any other, and the `Task` that started it is outstanding until it returns, so a
@@ -79,6 +89,12 @@ export interface StopObserver {
    * other call, including every call after the stop.
    */
   push(chunk: Buffer): StopObserverStop | undefined;
+  /**
+   * The name of the first call an entry matched, or `undefined` while none has. Set from the line
+   * that made the call, whether or not a stop follows: a run that reaches its own `result` line
+   * after a match is not stopped, and the runner reads this to report the match on the finished run.
+   */
+  matched(): string | undefined;
 }
 
 const NEWLINE = 0x0a;
@@ -100,11 +116,16 @@ export function createStopObserver(
   let lastMainMessage: string | undefined | null = null;
   let done = false;
 
-  /** Read one line; `true` when it is a safe point after a match (see the module docblock). */
+  /**
+   * Read one line; `true` when it is a safe point after a match (see the module docblock). The
+   * `result` line is never one: the run has reached its own end, so the observer stops reading and
+   * leaves the run to finish.
+   */
   const isSafePoint = (text: string): boolean => {
     for (const event of decoder.readLine(text)) {
       if (event.kind === 'end') {
-        if (matched !== undefined) return true;
+        done = true;
+        return false;
       } else if (event.kind === 'message') {
         if (!event.main) continue;
         const startsMessage = event.id === undefined || event.id !== lastMainMessage;
@@ -139,6 +160,10 @@ export function createStopObserver(
           partial = Buffer.alloc(0);
           return { tool: matched!, stdoutBytes: consumed };
         }
+        if (done) {
+          partial = Buffer.alloc(0);
+          return undefined;
+        }
         consumed += line.length;
         data = data.subarray(newline + 1);
         newline = data.indexOf(NEWLINE);
@@ -146,5 +171,6 @@ export function createStopObserver(
       partial = Buffer.from(data);
       return undefined;
     },
+    matched: () => matched,
   };
 }

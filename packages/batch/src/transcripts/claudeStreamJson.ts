@@ -236,18 +236,19 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
 
 /**
  * BATCH-69 — decode the transcript of a run that a `stop_when` entry stopped. The runner passes
- * only the output before the line at which the stop fired, so there is no `result` line, and that is expected rather than a cut-off: the stop was gth's deliberate end, and this is
- * what keeps the missing line from being reported as a harness error. Everything else is read as
+ * only the output before the line at which the stop fired, so there is no `result` line, and that
+ * is expected rather than a cut-off: the stop was gth's deliberate end, and this is what keeps the
+ * missing line from being reported as a harness error. Everything else is read as
  * {@link decodeClaudeStreamJson} reads it.
  *
  * - **The answer is the last assistant text block**, or `''`; there is no `result` string.
- * - **No tokens and no cost.** Both come only from the `result` line, which a stopped run never
- *   prints, so the case counts as unreported in the cost line rather than as free.
+ * - **No tokens and no cost.** Both come only from the `result` line, which is never in the graded
+ *   output of a stopped run, so the case counts as unreported in the cost line rather than as free.
  * - **No `outcome`.** The runner sets the stop's own outcome; this decoder did not see an ending.
  *
- * A `result` line in the snapshot cannot occur (a `result` line is itself a point the stop fires
- * at, and the snapshot ends before it); if one ever did, it is ignored, because the stop is what
- * ended the run.
+ * A `result` line in the snapshot cannot occur: a run whose first safe point after the match is
+ * its `result` line is not stopped at all, and is decoded by {@link decodeClaudeStreamJson} as a
+ * finished run. If one ever did occur here, it is ignored, because the stop is what ended the run.
  * A `tool_result` for an undeclared call still throws, as it does for a finished run.
  */
 export function decodeStoppedClaudeStreamJson(stdout: string): DecodedTranscript {

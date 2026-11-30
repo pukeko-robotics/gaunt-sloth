@@ -181,10 +181,14 @@ a recording `gh` on `PATH`:
     - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr view 7", exit_code: 0 }
 ```
 
-gth lets the matching call, and any made alongside it, return, ends the command as the agent starts
-its next step, and grades the calls so far and the workspace; the row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`. A stopped run
-has no reported cost. [Ending a run at a chosen tool call](../COMMANDS.md#ending-a-run-at-a-chosen-tool-call)
-has the matcher, `required: true` for a call that must happen, and how a stop meets the timeout.
+gth lets the matching call, and any made alongside it, return, then ends the command at the first
+later step that does not open with a tool call, and grades the calls so far and the workspace; the
+row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`. A stopped run has no reported
+cost. gth never kills a tool halfway, so an agent that chains tool calls with no text between them
+can run to the end; such a run is graded as finished, with its cost, and the row reads
+`(matched Edit; finished)`.
+[Ending a run at a chosen tool call](../COMMANDS.md#ending-a-run-at-a-chosen-tool-call) has the
+matcher, `required: true` for a call that must happen, and how a stop meets the timeout.
 
 When the decision can be printed, a run that only decides is cheaper still: the prompt asks the
 agent to print what it decided and change nothing, and the case checks the printed decision and that

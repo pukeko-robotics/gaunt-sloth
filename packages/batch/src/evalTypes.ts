@@ -1182,9 +1182,21 @@ export interface EvalCaseResult {
    * BATCH-69 — the name of the tool call a `stop_when` entry stopped the run on, set together with
    * `outcome: "stopped"`. It is what the text report prints as `(stopped on Edit)`; the report reads
    * this field rather than the outcome string, because a custom decoder may name an outcome of its
-   * own `stopped`. Omitted on every run that was not stopped.
+   * own `stopped`. Omitted on every run that was not stopped. Key on this field, not on
+   * `outcome`, to tell a stopped run.
    */
   stoppedOn?: string;
+  /**
+   * BATCH-69 — the name of the first tool call a `stop_when` entry matched, whether or not gth then
+   * stopped the run on it. The two differ when the first point at which a stop could land is the
+   * run's own final `result` line: the agent had finished by itself, so the run is graded as a
+   * finished run, with its cost, token counts and outcome, and carries this field without
+   * {@link stoppedOn}; the text report prints it as `(matched Edit; finished)`. It is a field of
+   * its own, not `stoppedOn` without the `stopped` outcome, so that `stoppedOn` keeps one meaning
+   * (gth cut the run) and a reader keyed on it is never told a finished run was cut. Omitted when no
+   * entry matched.
+   */
+  stopWhenMatched?: string;
   answer?: string;
   tokensInput?: number;
   tokensOutput?: number;

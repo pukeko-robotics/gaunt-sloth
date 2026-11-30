@@ -146,16 +146,55 @@ describe('createStopObserver — when the run stops', () => {
     expect(feed([{ tool: 'Edit' }], chunks)?.index).toBe(5);
   });
 
-  it('stops at the terminal result line when no other safe point came', () => {
+  it('lands at the first later step that does not open with a tool call, however far that is', () => {
+    // An agent that chains tool calls with no text between them: each new message opens with a
+    // call that is already running, so none is a safe point until the final text.
     const chunks = [
-      use('m1', 'e', 'Edit'),
+      use('m1', 'r', 'Read'),
+      answer('r'),
+      use('m2', 'e', 'Edit'),
+      answer('e'),
+      use('m3', 'c', 'Bash'),
+      answer('c'),
+      use('m4', 'p', 'Bash'),
+      answer('p'),
+      text('m5'),
+      line({ type: 'result', subtype: 'success' }),
+    ];
+    const fired = feed([{ tool: 'Read' }], chunks);
+    expect(fired?.index).toBe(8);
+    // The graded prefix holds every call the agent made after the match.
+    expect(fired?.stop.stdoutBytes).toBe(Buffer.concat(chunks.slice(0, 8)).length);
+  });
+
+  it('never stops at the terminal result line: the run finished, and the match is still reported', () => {
+    const chunks = [
+      use('m1', 'r', 'Read'),
+      answer('r'),
+      use('m2', 'e', 'Edit'),
       answer('e'),
       line({ type: 'result', subtype: 'success' }),
     ];
-    expect(feed([{ tool: 'Edit' }], chunks)).toEqual({
-      stop: { tool: 'Edit', stdoutBytes: chunks[0].length + chunks[1].length },
-      index: 2,
-    });
+    const observer = createStopObserver([{ tool: 'Read' }], DECODER);
+    expect(chunks.map((chunk) => observer.push(chunk))).toEqual(chunks.map(() => undefined));
+    expect(observer.matched()).toBe('Read');
+  });
+
+  it('reports no match when nothing matched', () => {
+    const observer = createStopObserver([{ tool: 'Write' }], DECODER);
+    for (const chunk of perLine(CAPTURE)) observer.push(chunk);
+    expect(observer.matched()).toBeUndefined();
+  });
+
+  it('reads an assistant line with no message id as a new message', () => {
+    const noId = (blocks: unknown[]) =>
+      line({ type: 'assistant', parent_tool_use_id: null, message: { content: blocks } });
+    const chunks = [
+      noId([{ type: 'tool_use', id: 'e', name: 'Edit', input: {} }]),
+      answer('e'),
+      noId([{ type: 'text', text: 'done' }]),
+    ];
+    expect(feed([{ tool: 'Edit' }], chunks)?.index).toBe(2);
   });
 
   it('matches a call whose arguments hold a multi-byte character split across two chunks', () => {

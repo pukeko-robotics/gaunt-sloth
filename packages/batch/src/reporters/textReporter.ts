@@ -34,12 +34,18 @@ function describeRuns(result: EvalCaseResult): string {
  * BATCH-69 — ` (stopped on Edit)` for a run a `stop_when` call ended, read from `stoppedOn` rather
  * than from the outcome string, which a custom decoder could also name `stopped`. The name is the
  * agent's (an MCP server names its own tools), so it is neutralised to one line before it reaches
- * the terminal. */
+ * the terminal. A run on which an entry matched but that reached its own end first
+ * (`stopWhenMatched` without `stoppedOn`) reads ` (matched Edit; finished)`, or
+ * ` (matched Edit; ended on error_max_turns)`, never "stopped on". */
 function describeOutcome(result: EvalCaseResult): string {
   if (result.stoppedOn !== undefined) {
     return ` (stopped on ${neutralizeToOneLine(result.stoppedOn)})`;
   }
-  return result.outcome !== undefined ? ` (ended on ${result.outcome})` : '';
+  const ending = result.outcome !== undefined ? `ended on ${result.outcome}` : undefined;
+  if (result.stopWhenMatched !== undefined) {
+    return ` (matched ${neutralizeToOneLine(result.stopWhenMatched)}; ${ending ?? 'finished'})`;
+  }
+  return ending !== undefined ? ` (${ending})` : '';
 }
 
 /**

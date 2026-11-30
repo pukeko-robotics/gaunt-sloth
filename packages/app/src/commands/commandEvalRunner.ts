@@ -44,6 +44,12 @@
  * on Windows `taskkill /T /F` leaves a numeric one, and a fast agent may have exited by
  * itself before the kill landed.
  *
+ * That point can be well after the match: every following step that opens straight with a tool
+ * call pushes it back, because that tool is already running. When it would be the run's own final
+ * `result` line, the agent finished first and there is nothing to stop: the run is graded as a
+ * finished run, with its cost and token counts, and `withRequiredStops` records the match as
+ * `stopWhenMatched` instead of a stop.
+ *
  * **Whichever of the stop and the timeout fires first wins.** A stop clears the timeout timer, and
  * once the timeout has fired the observer is no longer fed, so a run is never both. A run that
  * never matches is therefore still killed and reported by its timeout, as before.
@@ -665,23 +671,39 @@ export function buildCommandRunCell(
       ok: true,
       outcome: STOPPED_OUTCOME,
       stoppedOn: run.stop.tool,
+      stopWhenMatched: run.stop.tool,
       answer: decoded.answer,
       ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
     };
   }
 
   /**
-   * BATCH-69 — a graded run that ended WITHOUT being stopped fails when any of the case's effective
-   * `stop_when` entries sets `required: true`; every other entry lets it be graded as a finished
-   * run. The failure rides the `ok: true` outcome (see `CellRunOutcome.stopWhenFailures`), so the
-   * case FAILs with exit 1 rather than becoming a harness error: the agent ran to its end without
-   * making the call, which is the agent's result. A stopped run satisfies the whole list, whichever
+   * BATCH-69 — finish the outcome of a graded run that was NOT stopped (it reached its own end,
+   * under `success` or a `grade_when` outcome). Two cases:
+   *
+   * - **An entry matched** (`matched`, from the run's observer): the first point a stop could land
+   *   was the run's own `result` line, so the agent finished before gth could cut it. The run keeps
+   *   everything a finished run has and gains `stopWhenMatched`. It satisfies every `required`
+   *   entry: `required` asks whether the agent reached the call, and it did; only the stop itself
+   *   was moot.
+   * - **Nothing matched:** the run fails when any of the case's effective `stop_when` entries sets
+   *   `required: true`. The failure rides the `ok: true` outcome (see
+   *   `CellRunOutcome.stopWhenFailures`), so the case FAILs with exit 1 rather than becoming a
+   *   harness error: the agent ran to its end without making the call, which is the agent's result.
+   *
+   * A stopped run never comes here (`gradeStoppedRun`): it satisfies the whole list, whichever
    * entry stopped it. A run that timed out or could not be decoded is a harness error as before and
-   * never gets here.
+   * never gets here either.
    */
-  function withRequiredStops(caseId: string, outcome: CellRunOutcome): CellRunOutcome {
+  function withRequiredStops(
+    caseId: string,
+    outcome: CellRunOutcome,
+    matched: string | undefined
+  ): CellRunOutcome {
+    if (!outcome.ok) return outcome;
+    if (matched !== undefined) return { ...outcome, stopWhenMatched: matched };
     const required = (stopWhen.get(caseId) ?? []).filter((entry) => entry.required === true);
-    if (!outcome.ok || required.length === 0) return outcome;
+    if (required.length === 0) return outcome;
     return {
       ...outcome,
       stopWhenFailures: required.map(
@@ -700,6 +722,11 @@ export function buildCommandRunCell(
   ): Promise<CellRunOutcome> => {
     let run: CommandRunResult;
     const entries = stopWhen.get(cell.id);
+    // One observer per run: a repeated case's runs must not share what an earlier run saw.
+    const stopObserver =
+      entries !== undefined && stoppable !== undefined
+        ? createStopObserver(entries, stoppable)
+        : undefined;
     try {
       run = await spawnCommand({
         argv: target.argv,
@@ -708,10 +735,7 @@ export function buildCommandRunCell(
         timeoutMs,
         cwd,
         env: childEnv,
-        // One observer per run: a repeated case's runs must not share what an earlier run saw.
-        ...(entries !== undefined && stoppable !== undefined
-          ? { stopObserver: createStopObserver(entries, stoppable) }
-          : {}),
+        ...(stopObserver !== undefined ? { stopObserver } : {}),
       });
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -791,15 +815,19 @@ export function buildCommandRunCell(
       decoded?.outcome !== undefined && decoded.outcome !== 'success' ? decoded.outcome : undefined;
     if (decoded !== undefined && outcome !== undefined) {
       if (gradedEnding(outcome, cell.id, run.exitCode)) {
-        return withRequiredStops(cell.id, {
-          ok: true,
-          outcome,
-          answer: decoded.answer,
-          ...(decoded.tokensInput !== undefined ? { tokensInput: decoded.tokensInput } : {}),
-          ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
-          ...cost,
-          ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
-        });
+        return withRequiredStops(
+          cell.id,
+          {
+            ok: true,
+            outcome,
+            answer: decoded.answer,
+            ...(decoded.tokensInput !== undefined ? { tokensInput: decoded.tokensInput } : {}),
+            ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
+            ...cost,
+            ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
+          },
+          stopObserver?.matched()
+        );
       }
       const reason: unknown = decoded.outcomeReason;
       decodeError =
@@ -823,14 +851,18 @@ export function buildCommandRunCell(
       };
     }
 
-    return withRequiredStops(cell.id, {
-      ok: true,
-      answer: decoded.answer,
-      ...(decoded.tokensInput !== undefined ? { tokensInput: decoded.tokensInput } : {}),
-      ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
-      ...cost,
-      ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
-    });
+    return withRequiredStops(
+      cell.id,
+      {
+        ok: true,
+        answer: decoded.answer,
+        ...(decoded.tokensInput !== undefined ? { tokensInput: decoded.tokensInput } : {}),
+        ...(decoded.tokensOutput !== undefined ? { tokensOutput: decoded.tokensOutput } : {}),
+        ...cost,
+        ...shapeOutcome(decoded, captureMaxBytes, options.recordToolCallArgs === true),
+      },
+      stopObserver?.matched()
+    );
   };
 
   return async (cell) => {

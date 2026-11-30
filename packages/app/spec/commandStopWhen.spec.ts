@@ -406,6 +406,157 @@ describe('stop_when — a run that never matches', () => {
   }, 30_000);
 });
 
+/** `transcript`'s lines with the 1-based `drop` lines left out, written to a scratch file. */
+function without(transcript: string, name: string, ...drop: number[]): string {
+  const file = join(scratch, `${name}.jsonl`);
+  const lines = transcript.trimEnd().split('\n');
+  writeFileSync(file, `${lines.filter((_, index) => !drop.includes(index + 1)).join('\n')}\n`);
+  return file;
+}
+
+/** The capture's first seven lines, then a `--max-turns` ending (as in commandGradeWhen.spec). */
+function capped(): string {
+  const file = join(scratch, 'capped.jsonl');
+  const lines = CAPTURE.trimEnd().split('\n').slice(0, 7);
+  lines.push(
+    JSON.stringify({
+      type: 'result',
+      subtype: 'error_max_turns',
+      is_error: true,
+      num_turns: 3,
+      usage: { input_tokens: 5, cache_read_input_tokens: 100, output_tokens: 20 },
+    })
+  );
+  writeFileSync(file, `${lines.join('\n')}\n`);
+  return file;
+}
+
+/** The rows the text reporter prints for `summary`, through display and displayWarning. */
+async function reportRows(summary: Awaited<ReturnType<typeof run>>['summary']): Promise<string[]> {
+  const reporter = createTextReporter();
+  const ctx = { suitePath: 'suite.yaml', outputDir: 'out' };
+  for (const result of summary.cases) await reporter.onCellResult?.(result, ctx);
+  return [
+    ...consoleUtilsMock.display.mock.calls,
+    ...consoleUtilsMock.displayWarning.mock.calls,
+  ].map((call) => String(call[0]));
+}
+
+describe('stop_when — a match the run outlived', () => {
+  it('is graded as a finished run when the first point to stop at is its own result line', async () => {
+    // The live capture without its text message (line 6): after the Reads the next line is the
+    // `result`, so the agent finished before a stop could land.
+    const suite = suiteOf(
+      fakeRun('replay', without(INTERLEAVED, 'no-text', 6)),
+      `
+  - id: outlived
+    prompt: p
+    must_call: [Read]
+    stop_when: [{ tool: Read, required: true }]
+`
+    );
+    const { summary, byId } = await run(suite);
+    const result = byId.outlived;
+    // A finished run: no stop, its cost and token counts, and the match on record. The match
+    // satisfies `required`: the agent reached the call.
+    expect(result).toMatchObject({ verdict: 'PASS', sutOk: true, stopWhenMatched: 'Read' });
+    expect(result.reasons).toEqual([]);
+    expect('outcome' in result).toBe(false);
+    expect('stoppedOn' in result).toBe(false);
+    expect(result.costUsd).toBeCloseTo(0.0684044);
+    expect(result.tokensInput).toBeGreaterThan(0);
+    expect(result.tokensOutput).toBeGreaterThan(0);
+    expect(classifyEvalExit(summary)).toBe(0);
+    expect(await reportRows(summary)).toContain('PASS  outlived (matched Read; finished)');
+  }, 30_000);
+
+  it('keeps a grade_when ending, with the match beside it', async () => {
+    // In the capped capture the Bash call (line 6) is followed only by its result and the capped
+    // `result` line, so the match has no point to stop at.
+    const suite = suiteOf(
+      fakeRun('exit', '1', capped()),
+      `
+  - id: capped
+    prompt: p
+    must_call: [Bash]
+    grade_when: [error_max_turns]
+    stop_when: [{ tool: Bash }]
+`
+    );
+    const { summary, byId } = await run(suite);
+    expect(byId.capped).toMatchObject({
+      verdict: 'PASS',
+      outcome: 'error_max_turns',
+      stopWhenMatched: 'Bash',
+    });
+    expect('stoppedOn' in byId.capped).toBe(false);
+    expect(await reportRows(summary)).toContain(
+      'PASS  capped (matched Bash; ended on error_max_turns)'
+    );
+  }, 30_000);
+});
+
+describe('stop_when — required', () => {
+  it('a run stopped by any entry satisfies the whole list, required entries included', async () => {
+    const suite = suiteOf(
+      fakeRun('replay', INTERLEAVED_FILE),
+      `
+  - id: stopped
+    prompt: p
+    must_call: [Read]
+    stop_when: [{ tool: Read }, { tool: Write, required: true }]
+`
+    );
+    const { summary, byId } = await run(suite);
+    expect(byId.stopped).toMatchObject({ verdict: 'PASS', outcome: 'stopped', stoppedOn: 'Read' });
+    expect(byId.stopped.reasons).toEqual([]);
+    expect(classifyEvalExit(summary)).toBe(0);
+  }, 30_000);
+
+  it('FAILs a run graded under grade_when that never matched a required entry', async () => {
+    const suite = suiteOf(
+      fakeRun('exit', '1', capped()),
+      `
+  - id: capped
+    prompt: p
+    must_call: [Bash]
+    grade_when: [error_max_turns]
+    stop_when: [{ tool: Write, required: true }]
+`
+    );
+    const { summary, byId } = await run(suite);
+    expect(byId.capped).toMatchObject({
+      verdict: 'FAIL',
+      sutOk: true,
+      outcome: 'error_max_turns',
+    });
+    expect(byId.capped.reasons).toEqual([
+      'stop_when (tool "Write", required): the run ended without a matching call, so it was ' +
+        'never stopped',
+    ]);
+    expect(classifyEvalExit(summary)).toBe(1);
+  }, 30_000);
+});
+
+describe('stop_when — the runner backstop', () => {
+  it('refuses to build a runner for a stop_when case whose decoder cannot stop', () => {
+    const suite = suiteOf(
+      'fake-agent',
+      `
+  - id: needs-stop
+    prompt: p
+    must_call: [Edit]
+    stop_when: [{ tool: Edit }]
+`
+    );
+    // The parser refuses this suite; a suite built some other way must still be refused here.
+    const custom = { ...targetOf(suite), transcript: './custom-decoder.mjs' };
+    expect(() =>
+      buildCommandRunCell(custom, suite, decodeClaudeStreamJson, { cwd: scratch })
+    ).toThrow(/cannot stop a run, but case "needs-stop" has a stop_when list/);
+  });
+});
+
 describe('stop_when — the stop is visible in every output', () => {
   /** A spawn seam standing in for a run the observer stopped on `Edit`. */
   function stoppedSeam() {
@@ -462,5 +613,33 @@ describe('stop_when — the stop is visible in every output', () => {
     expect(printed).toContain('      runs 1: PASS (stopped on Edit) · 2: PASS (stopped on Edit)');
     const warned = consoleUtilsMock.displayWarning.mock.calls.map((call) => String(call[0]));
     expect(warned).toContain('FAIL  misroutes (stopped on Edit)');
+  });
+
+  it('prints an agent-named tool on one line, with control characters made harmless', async () => {
+    // An MCP server names its own tools, so the name in the row is agent-controlled text.
+    const hostile = 'Edit\n\u001b[2JPASS  forged';
+    const prefix = `${CAPTURE.trimEnd().split('\n').slice(0, 5).join('\n')}\n`;
+    const suite = suiteOf(
+      'fake-agent',
+      `
+  - id: hostile
+    prompt: p
+    must_call: [Read]
+    stop_when: [{ tool: "Edit*" }]
+`
+    );
+    const { summary } = await run(suite, {
+      spawnCommand: async () => ({
+        stdout: prefix,
+        stderr: '',
+        exitCode: null,
+        timedOut: false,
+        stop: { tool: hostile, stdout: prefix },
+      }),
+    });
+    const rows = (await reportRows(summary)).filter((row) => row.startsWith('PASS  hostile'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toMatch(/[\n\u001b]/);
+    expect(rows[0]).toContain('(stopped on Edit');
   });
 });
