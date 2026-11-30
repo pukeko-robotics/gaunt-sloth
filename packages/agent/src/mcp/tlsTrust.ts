@@ -143,6 +143,11 @@ async function installDispatcher(built: BuiltDispatcher): Promise<void> {
     );
   }
 
+  // undici is held to a tilde range in package.json. Some releases let fetch negotiate HTTP/2
+  // through this dispatcher and drop response headers such as content-type, which breaks MCP
+  // clients. Before widening or moving the range, probe the new version: an HTTP/2-over-TLS server
+  // that also allows HTTP/1.1, this dispatcher installed, and the global fetch must still come back
+  // as HTTP/1.1 with its headers intact.
   const { Agent, setGlobalDispatcher } = await import('undici');
   setGlobalDispatcher(
     new Agent({ connect: { ca: built.ca, rejectUnauthorized: built.rejectUnauthorized } })
