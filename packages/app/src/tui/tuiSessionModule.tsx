@@ -1,4 +1,3 @@
-import React from 'react';
 import { render } from 'ink';
 import { type CommandLineConfigOverrides, initConfig } from '@gaunt-sloth/core/config.js';
 import { resolveUseColour } from '@gaunt-sloth/core/config/colour.js';
