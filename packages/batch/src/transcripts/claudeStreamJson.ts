@@ -108,6 +108,18 @@ function payloadText(content: unknown): string | undefined {
   }
 }
 
+/**
+ * A well-formed `tool_use` block as a call (a non-empty string name; the id when it has one; the
+ * arguments as uncapped JSON text), or `undefined` for any other block. The decoder and the
+ * `stop_when` line reader both read calls through this one function, so what the observer can stop
+ * on is exactly what the grader records.
+ */
+function toolUseCall(block: JsonObject): DecodedToolCall | undefined {
+  if (block.type !== 'tool_use' || typeof block.name !== 'string' || !block.name) return undefined;
+  const id = typeof block.id === 'string' && block.id ? block.id : undefined;
+  return { name: block.name, ...(id ? { id } : {}), args: payloadText(block.input ?? {}) ?? '{}' };
+}
+
 function numberOr0(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
@@ -134,15 +146,11 @@ function scanClaudeStreamJson(stdout: string): ScannedTranscript {
 
     if (line.type === 'assistant') {
       for (const block of contentBlocks(line)) {
-        if (block.type === 'tool_use' && typeof block.name === 'string' && block.name) {
-          const id = typeof block.id === 'string' && block.id ? block.id : undefined;
-          if (id && callNames.has(id)) continue;
-          if (id) callNames.set(id, block.name);
-          toolCalls.push({
-            name: block.name,
-            ...(id ? { id } : {}),
-            args: payloadText(block.input ?? {}) ?? '{}',
-          });
+        const call = toolUseCall(block);
+        if (call !== undefined) {
+          if (call.id && callNames.has(call.id)) continue;
+          if (call.id) callNames.set(call.id, call.name);
+          toolCalls.push(call);
         } else if (block.type === 'text' && typeof block.text === 'string') {
           lastText = block.text;
         }
@@ -270,15 +278,8 @@ export function readClaudeStreamJsonLine(rawLine: string): TranscriptLineEvent[]
       hasToolUse: contentBlocks(line).some((block) => block.type === 'tool_use'),
     });
     for (const block of contentBlocks(line)) {
-      if (block.type === 'tool_use' && typeof block.name === 'string' && block.name) {
-        const id = typeof block.id === 'string' && block.id ? block.id : undefined;
-        events.push({
-          kind: 'call',
-          name: block.name,
-          ...(id ? { id } : {}),
-          args: payloadText(block.input ?? {}) ?? '{}',
-        });
-      }
+      const call = toolUseCall(block);
+      if (call !== undefined) events.push({ kind: 'call', ...call });
     }
   } else if (line.type === 'user') {
     for (const block of contentBlocks(line)) {
