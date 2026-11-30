@@ -81,6 +81,10 @@
  *
  * @module
  */
+// string-width must stay on the same major as the one Ink depends on. Ink lays the TUI out with its
+// own copy, and majors change width rules (emoji variation selectors, Hangul, keycaps), so a ruler
+// here on a different major would disagree with Ink's layout on exactly those strings. Move the two
+// together.
 import stringWidth from 'string-width';
 
 /**
