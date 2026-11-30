@@ -1702,7 +1702,9 @@ function parseStopWhen(
       refuse('sets present: true, which is the default; leave it out, or use present: false.');
     }
     if (entry.present === false && operators.length > 0) {
-      refuse('sets present: false, which cannot be combined with "equals", "contains" or "matches".');
+      refuse(
+        'sets present: false, which cannot be combined with "equals", "contains" or "matches".'
+      );
     }
     if (entry.path === undefined && (operators.length > 0 || entry.present !== undefined)) {
       refuse(

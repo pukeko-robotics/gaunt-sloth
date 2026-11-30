@@ -95,7 +95,11 @@ target:
   transcript: ./my-decoder.mjs
 `;
     expect(() =>
-      commandSuite('', '  - { id: cut, prompt: x, must_call: [Edit], stop_when: [{ tool: Edit }] }', target)
+      commandSuite(
+        '',
+        '  - { id: cut, prompt: x, must_call: [Edit], stop_when: [{ tool: Edit }] }',
+        target
+      )
     ).toThrow(
       /case "cut" has a `stop_when`, but its target's transcript decoder "\.\/my-decoder\.mjs" cannot watch a run/
     );
@@ -120,7 +124,11 @@ target:
 describe('parseEvalSuite — stop_when on other targets', () => {
   it.each([
     ['gth-agent', 'target: { type: gth-agent }', 'must_contain: [y]'],
-    ['ag-ui', 'target: { type: ag-ui, url: "http://localhost:3000", agent_id: gth }', 'must_contain: [y]'],
+    [
+      'ag-ui',
+      'target: { type: ag-ui, url: "http://localhost:3000", agent_id: gth }',
+      'must_contain: [y]',
+    ],
     ['adk-agent', 'target: { type: adk-agent, url: "http://localhost:8080" }', 'must_contain: [y]'],
     [
       'rater',
