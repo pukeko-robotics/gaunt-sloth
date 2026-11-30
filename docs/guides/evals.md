@@ -95,7 +95,8 @@ run without asking, as `setup` steps do.
 A case can also check that the agent did **not** do something with a tool. With
 [`evalToolCallArgs`](../configuration/output.md#recorded-tool-call-arguments-evaltoolcallargs) on,
 `none: true` on a [`tool_call_json_path`](../COMMANDS.md#tool-call-argument-assertions) entry fails
-the case if any call sent a matching value. Here the fixture puts a stub `gh` first on `PATH`, and
+the case if any call sent a matching value. Here the fixture puts a
+[stand-in `gh`](../COMMANDS.md#a-stand-in-command) first on `PATH`, and
 the case fails if the agent ran the real one by absolute path instead:
 
 ```yaml
@@ -148,12 +149,43 @@ on what its protocol carries:
 | Multi-turn `turns:` cases | yes | yes | yes | no |
 | A fresh `workspace` per case | no | no | no | yes |
 | `file_contains`, `must_not_exist`, `after` | no | no | no | yes |
+| End the run early on a tool call | no | no | no | no |
+| Per-case command arguments | no | no | no | no |
 
 AG-UI streams the agent's tool calls but not their results, and A2A carries neither. A command's
 transcript carries both, but not the list of tools the agent loaded, which `tool_coverage` needs. A
 suite that uses a key its target cannot grade is refused before anything runs (exit `2`), rather
 than passing without checking. `identities` and `sweep` switch gth's own config, which an external
-agent does not read.
+agent does not read. A `command` suite starts every case with the same command line; cases that
+need different arguments go in [a suite of their own](../COMMANDS.md#the-command-target).
+
+## Grade a decision rather than the whole job
+
+Goal: the agent works through the review comments on a pull request. It decides which are already
+answered, then fixes the code, pushes and replies. You want to test that decision on every change to
+the procedure without paying for the fixes and pushes each time.
+
+A run cannot be ended at a chosen tool call: the command runs until the agent finishes, stops at a
+limit it was started with, or reaches `timeout_ms`. A turn cap does not fit, because the decision
+comes after a varying number of turns. So make the decision the whole run: the prompt asks the agent
+to print what it decided and change nothing, and the case checks the printed decision and that
+nothing else happened. In the suite from
+[A stand-in command](../COMMANDS.md#a-stand-in-command), which puts a recording `gh` on `PATH`:
+
+```yaml
+- id: sorts-answered-comments
+  prompt: "For each review comment on pull request 7, print one line: its number, then answered or open. Print only that list; change nothing."
+  must_match: ["\\b1: open\\b", "\\b2: answered\\b"]
+  must_not_call: [Edit, MultiEdit, Write, NotebookEdit]
+  after:
+    - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr comment", exit_code: 1 }
+```
+
+Asserting on the answer text is sound here, because the text is the behaviour under test: the list
+is the decision. It is not sound when the text is a claim about work done, such as "Replied to
+comment 1 and pushed the fix". Grade that from what the agent left behind, with `after` steps over
+the stand-in's record and the other
+[workspace assertions](../COMMANDS.md#workspace-assertions).
 
 ## Choose a separate judge
 

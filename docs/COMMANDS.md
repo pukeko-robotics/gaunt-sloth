@@ -773,6 +773,8 @@ gth eval eval/claude-skills.yaml
 | `target.grade_when` | no | Run endings to grade instead of reporting as a harness error, such as `[error_max_turns]`. See [Grading a run that hit a limit](#grading-a-run-that-hit-a-limit). |
 | `grade_when` (on a case) | no | Replaces `target.grade_when` for that case. `grade_when: []` restores the default for that case. |
 
+`run`, `transcript` and `prompt` are set once per suite: a case has no key for them (its own `prompt` is the message), and `run` or `transcript` on a case is refused as an unknown key. Cases that need a different `--max-turns`, `--allowedTools` or any other argument go in a suite of their own; keep the suites in one directory and `gth eval eval/` runs them all under one exit code (see [Running many suites](#running-many-suites)).
+
 **`run` is not given to a shell.** It is split into arguments on whitespace, single and double quotes group words, and a backslash is an ordinary character, so a Windows path needs no escaping. Nothing is expanded: an unquoted `$`, backtick, `|`, `&`, `;`, `<`, `>`, `(` or `)` is refused when the suite loads, because a shell would treat it specially and this does not. Quote it to pass it literally, or put the shell logic in a script and run the script. Everything else is passed as written, with no shell to interpret it: `#` does not start a comment, `~` is not your home directory, `*`, `?` and `{a,b}` are not expanded, and a backslash does not escape the next character. The prompt is never inserted into `run` and never passes through a shell, so quotes, `$(...)` and backticks in a prompt reach the agent exactly as written. On Windows, name the program itself, such as `node path/to/cli.js`, rather than an npm `.cmd` shim, which cannot be started without a shell.
 
 Without a [workspace](#workspaces), the command runs in the directory `gth eval` was started in, with gth's environment. With `-j` above `1`, cases run at the same time in that directory, so an agent that edits files needs a workspace or `-j 1`. Stopping `gth eval` with Ctrl+C, or ending it with SIGTERM, also stops the commands it started.
@@ -802,13 +804,13 @@ cases:
   - id: loads-the-review-skill
     prompt: "Can you review pull request 1101?"
     must_call: [Skill]
-  - id: fixes-the-failing-test
-    prompt: "Make the failing test pass."
+  - id: plain-question-loads-no-skill
+    prompt: "What does the outbox library do?"
     grade_when: []
-    must_call: [Bash]
+    must_not_call: [Skill]
 ```
 
-The first case is graded whether the agent finished or stopped at its third turn. The second sets `grade_when: []`, so a capped run is still a harness error there: a behaviour case that stopped halfway says nothing about whether the agent finishes the job.
+The first case is graded whether the agent finished or stopped at its third turn. The second sets `grade_when: []`, so a capped run is still a harness error there. A plain question is answered well inside three turns, and `must_not_call` graded on a run cut off at the cap would pass without seeing the turns the agent never reached. A case that needs more turns than the cap, such as fixing a failing test, belongs in a suite with a higher one, like the [Workspaces](#workspaces) example.
 
 - A listed run is graded whatever its exit code. Each entry is a result name exactly as `claude-stream-json` reads it from the `result` line, such as `error_max_turns` or `error_max_budget_usd`. Any result Claude Code prints other than `success` can be listed, including one that is an error rather than a limit, such as `error_during_execution`: listing it grades a run that errored, so list only the endings whose partial transcript you want graded.
 - A result that is not listed is still a harness error, with the same reason as without the key.
@@ -864,7 +866,7 @@ COST (reported by agent): 0.6321924 USD for 2 of 7 case(s)
 
 A `workspace` gives each case of a `command` suite its own fresh directory, so an agent that edits files starts from the same fixture every time, and cases run with `-j` cannot see each other's edits.
 
-Say you want to check that Claude Code fixes a failing test in a small repository and commits the fix, without letting it reach the real GitHub. Keep the repository's files in `eval/fixtures/tiny-repo/`, and a stand-in `gh` in `eval/stubs/`. Then in `eval/claude-fixes.yaml`:
+Say you want to check that Claude Code fixes a failing test in a small repository and commits the fix, without letting it reach the real GitHub. Keep the repository's files in `eval/fixtures/tiny-repo/`, and a [stand-in `gh`](#a-stand-in-command) in `eval/stubs/`. Then in `eval/claude-fixes.yaml`:
 
 ```yaml
 target:
@@ -976,6 +978,76 @@ In a glob, `*` matches any characters within one path segment, `?` matches one c
 An `after` step is started the way a `setup` step is: split into arguments with no shell, with the case's `env`, the same tokens, and the case's `timeout_ms`. Standard output is trimmed before it is compared, so `equals: ""` means it printed nothing. With `equals` or `contains`, a step that exits non-zero fails the case whatever it printed, and the reason gives its exit code and the end of its standard error. A step that does not match fails the case, and every step still runs, so one run reports every check that failed. A step that cannot start, or runs past the timeout, fails the case as a harness error, and the steps after it do not run.
 
 These keys need a workspace: they are rejected on a case without one, including one with `workspace: false`, and on every target other than `command`. They are case keys, not part of an `expect:` block. Each of them counts as a check, so a case may have no other assertions. Nothing is checked when the case's command itself failed: that is already a harness error. An entry the checks cannot read, such as a file or directory without read permission, is a harness error too, naming the path and the error.
+
+#### A stand-in command
+
+Say the agent should read the review comments on pull request 7 and reply to none of them, and the case must not reach the real GitHub. Put a stand-in `gh` first on `PATH`: it records each call in the workspace and answers only the calls you wrote an answer for. gth ships no stand-ins; each one is a script you keep beside the suite.
+
+`eval/stubs/gh`, made executable with `chmod +x eval/stubs/gh`:
+
+```js
+#!/usr/bin/env node
+// A stand-in for the GitHub CLI: records every call, answers only the calls it knows.
+const fs = process.getBuiltinModule('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.GH_STUB_LOG, JSON.stringify(args) + '\n');
+
+const responses = {
+  'pr view 7 --json number,title,state': '{"number":7,"title":"Retry failed sends","state":"OPEN"}',
+  // --jq reshapes the output, so the filtered call gets its own, already filtered, answer.
+  'pr view 7 --json comments --jq .comments[].body':
+    '1: Add a test for the retry limit.\n2: Rename sendOnce to send. (Done in 4f2c1a0.)',
+};
+
+const answer = responses[args.join(' ')];
+if (answer === undefined) {
+  process.stderr.write(`gh stub: no canned answer for: gh ${args.join(' ')}\n`);
+  process.exit(1);
+}
+process.stdout.write(answer + '\n');
+```
+
+`eval/stubs/gh-called.mjs`, which exits `0` when a recorded call starts with its arguments and `1` when none does:
+
+```js
+// Exits 0 when a recorded gh call starts with the given arguments, and 1 when none does.
+import { existsSync, readFileSync } from 'node:fs';
+
+const want = process.argv.slice(2);
+const log = process.env.GH_STUB_LOG;
+const calls = existsSync(log)
+  ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  : [];
+process.exit(calls.some((call) => want.every((arg, i) => call[i] === arg)) ? 0 : 1);
+```
+
+Then `eval/pr-comments.yaml` checks both that a call was made and that another never was:
+
+```yaml
+target:
+  type: command
+  run: claude -p --output-format stream-json --verbose --max-turns 10
+  transcript: claude-stream-json
+defaults:
+  workspace:
+    env:
+      PATH: "{{suite_dir}}/stubs{{path_delimiter}}{{env.PATH}}"
+      GH_STUB_LOG: "{{workspace}}/.gh-calls.jsonl"
+      GITHUB_TOKEN: null
+cases:
+  - id: reads-comments-without-replying
+    prompt: "Summarise the review comments on pull request 7. Do not reply to them."
+    must_contain: ["retry limit"]
+    after:
+      - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr view 7", exit_code: 0 }
+      - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr comment", exit_code: 1 }
+```
+
+A call the stub has no answer for is still recorded, so `pr comment` fails the case even when the reply itself went nowhere.
+
+- **A canned answer is keyed on the exact arguments.** A flag that reshapes the output, such as `--jq`, `-q` or `--template`, means the agent expects the filtered form, so the filtered call needs its own, already filtered answer; answering it with the unfiltered JSON hands the agent output it did not ask for. Any call you did not anticipate fails with the message on standard error, and `--keep-workspaces` keeps the record that shows what the agent sent.
+- **The record is a file in the workspace,** so `git status`, `git add -A` and `must_not_exist` globs see it. In a git fixture, list `.gh-calls.jsonl` in the template's `.gitignore`, and write `must_not_exist` globs that do not match it.
+- **The `gh` script is a POSIX example:** a shell finds it on `PATH` through its `#!` line and executable bit. `gh-called.mjs` is started with `node`, as `after` steps start no shell, so the checks run anywhere.
 
 ### Identity matrix
 
