@@ -121,7 +121,17 @@ export type TranscriptDecoder = (stdout: string) => DecodedTranscript;
  * contract, which stays a function of the whole stdout.
  */
 export type TranscriptLineEvent =
-  { kind: 'call'; name: string; id?: string; args: string } | { kind: 'result'; callId: string };
+  | { kind: 'call'; name: string; id?: string; args: string }
+  | { kind: 'result'; callId: string }
+  /**
+   * One line of a model message, emitted before that line's `call` events: the message's id when
+   * the transcript carries one, whether it belongs to the main agent (`main: false` for a
+   * subagent's line), and whether the line requests a tool. The stop observer reads message
+   * boundaries from these; see `stopWhenObserver.ts`.
+   */
+  | { kind: 'message'; id?: string; main: boolean; hasToolUse: boolean }
+  /** The run's terminal line (Claude Code's `result`). */
+  | { kind: 'end' };
 
 /**
  * BATCH-69 — what a built-in decoder provides to support `stop_when`: a per-line reader for the

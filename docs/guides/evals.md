@@ -181,8 +181,8 @@ a recording `gh` on `PATH`:
     - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr view 7", exit_code: 0 }
 ```
 
-gth waits for the matching call's result, ends the command, and grades the calls so far and the
-workspace; the row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`. A stopped run
+gth lets the matching call, and any made alongside it, return, ends the command as the agent starts
+its next step, and grades the calls so far and the workspace; the row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`. A stopped run
 has no reported cost. [Ending a run at a chosen tool call](../COMMANDS.md#ending-a-run-at-a-chosen-tool-call)
 has the matcher, `required: true` for a call that must happen, and how a stop meets the timeout.
 

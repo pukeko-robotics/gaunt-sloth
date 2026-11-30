@@ -772,7 +772,7 @@ gth eval eval/claude-skills.yaml
 | `timeout_ms` (on a case) | no | Overrides `defaults.timeout_ms` for that case. |
 | `target.grade_when` | no | Run endings to grade instead of reporting as a harness error, such as `[error_max_turns]`. See [Grading a run that hit a limit](#grading-a-run-that-hit-a-limit). |
 | `grade_when` (on a case) | no | Replaces `target.grade_when` for that case. `grade_when: []` restores the default for that case. |
-| `defaults.stop_when` | no | Tool calls that end each case's run once their result arrives, after which the run is graded. See [Ending a run at a chosen tool call](#ending-a-run-at-a-chosen-tool-call). |
+| `defaults.stop_when` | no | Tool calls after which each case's run is ended and graded. See [Ending a run at a chosen tool call](#ending-a-run-at-a-chosen-tool-call). |
 | `stop_when` (on a case) | no | Replaces `defaults.stop_when` for that case. `stop_when: []` lets that case run to its end. |
 
 `run`, `transcript` and `prompt` are set once per suite: a case has no key for them (its own `prompt` is the message), and `run` or `transcript` on a case is refused as an unknown key. Cases that need a different `--max-turns`, `--allowedTools` or any other argument go in a suite of their own; keep the suites in one directory and `gth eval eval/` runs them all under one exit code (see [Running many suites](#running-many-suites)).
@@ -853,7 +853,7 @@ target:
 
 #### Ending a run at a chosen tool call
 
-Some cases test a decision the agent makes early in a long job, such as which review comment it starts on. List the calls that mark the decision in `stop_when`, and `gth eval` ends the run once the first such call's result has arrived, then grades the transcript up to that point and the workspace as the agent left it. In the suite from [A stand-in command](#a-stand-in-command):
+Some cases test a decision the agent makes early in a long job, such as which review comment it starts on. List the calls that mark the decision in `stop_when`, and `gth eval` ends the run soon after the first such call has returned, then grades the transcript up to that point and the workspace as the agent left it. In the suite from [A stand-in command](#a-stand-in-command):
 
 ```yaml
 cases:
@@ -870,7 +870,7 @@ cases:
 The run ends at the agent's first edit, file write or `gh pr comment`, whichever comes first, and the case checks that by then it had read the pull request.
 
 - **The matcher is `tool_call_json_path`'s.** `tool` is a tool name or a glob such as `mcp__github_*`, and `path` with `equals`, `contains` or `matches`, or `present: false`, is read against the call's arguments. `path` is optional: `{ tool: Edit }` matches any call to `Edit`. `all_calls` and `none` are refused, because a stop is decided on one call as it arrives. The arguments are read from the agent's output as it runs, so a `path` entry needs no [`evalToolCallArgs`](configuration/output.md#recorded-tool-call-arguments-evaltoolcallargs) and is not limited by [`toolResultCaptureMaxBytes`](configuration/output.md#recorded-tool-result-size-toolresultcapturemaxbytes).
-- **When the run stops:** after the matching call's result arrives, and once every other call the agent has started has returned too, so no tool is killed halfway. A match among parallel calls waits for all of them, and a match while a subagent is working waits for the subagent to finish. gth then ends the command and the processes it started, the way a timeout does.
+- **When the run stops:** after the matching call has returned, once the calls the agent made alongside it have returned too and the agent starts its next step, so no tool is killed halfway. When that next step opens with a tool call, that call is already running, so the run stops one step later. A match while a subagent is working waits for the subagent to finish. gth then ends the command and the processes it started, the way a timeout does.
 - **What is graded:** the calls, results and text up to the stop; anything the agent printed after it is not. The answer is the last text the agent printed before the stop, or empty, so most stopped cases assert on calls and the workspace rather than on the answer.
 - **How it is reported:** the case's console row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`, naming the call that matched, and its `<id>.json` and its entry in `results.json` carry `"outcome": "stopped"` and `"stoppedOn": "Edit"`. A stopped run is graded whatever the command's exit code, and needs no `grade_when`.
 - **A run that never matches** is graded as a run that finished. When the call must happen, set `required: true` on its entry: a run that ends without being stopped then fails the case, naming the entry. A run stopped by any entry satisfies the list.

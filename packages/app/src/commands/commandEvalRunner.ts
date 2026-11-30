@@ -29,8 +29,10 @@
  *
  * ## Stopping at a chosen call (BATCH-69)
  *
- * A case with a `stop_when` list is ended by gth once a matching call's result has arrived (the
- * rule is `stopWhenObserver.ts`'s), through the SAME kill ladder as the timeout: the tree is sent
+ * A case with a `stop_when` list is ended by gth at the first safe point after a matching call: once
+ * that call and every call made alongside it have returned and the agent's next step has begun
+ * without a tool call (the rule, and why it needs the message boundary, is `stopWhenObserver.ts`'s).
+ * It is ended through the SAME kill ladder as the timeout: the tree is sent
  * SIGTERM, then SIGKILL, and the run settles without waiting for `'close'`. The observer that fires
  * the kill sets {@link CommandRunResult.stop}, and everything downstream reads that field alone,
  * never the exit code or signal: on POSIX the stopped process usually dies of SIGTERM (no exit
@@ -169,8 +171,8 @@ export interface CommandRunResult {
   /**
    * BATCH-69 — set when a `stop_when` call ended the run, and only by the code that fired that kill
    * (coordinator ruling 2: never inferred from the exit code or signal). `tool` is the matching
-   * call's name; `stdout` is the output up to and including the line that completed the stop, which
-   * is what gets graded. Never set together with {@link timedOut}.
+   * call's name; `stdout` is the output before the line at which the stop fired, which is what gets
+   * graded. Never set together with {@link timedOut}.
    */
   stop?: { tool: string; stdout: string };
 }
@@ -453,8 +455,8 @@ export function transcriptFileBase(cell: Pick<MatrixCell, 'id' | 'run'>): string
  * was cut; the 600-character stderr tail is only what a harness-error reason quotes.
  *
  * BATCH-69 — for a run a `stop_when` call ended, the file still holds everything the command
- * printed, including anything after the stop line before the kill landed; only the output up to
- * that line was graded. It has no final `result` line, so `claude-stream-json` alone would reject
+ * printed, including the line the stop fired at and anything after it before the kill landed; only
+ * the output before that line was graded. It usually has no final `result` line, so `claude-stream-json` alone would reject
  * it as cut off: that is the stop, not a fault.
  */
 export function writeCommandTranscript(

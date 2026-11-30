@@ -228,8 +228,7 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
 
 /**
  * BATCH-69 — decode the transcript of a run that a `stop_when` entry stopped. The runner passes
- * only the output up to and including the line that completed the stop, so there is no `result`
- * line, and that is expected rather than a cut-off: the stop was gth's deliberate end, and this is
+ * only the output before the line at which the stop fired, so there is no `result` line, and that is expected rather than a cut-off: the stop was gth's deliberate end, and this is
  * what keeps the missing line from being reported as a harness error. Everything else is read as
  * {@link decodeClaudeStreamJson} reads it.
  *
@@ -238,8 +237,9 @@ export const decodeClaudeStreamJson: TranscriptDecoder = (stdout) => {
  *   prints, so the case counts as unreported in the cost line rather than as free.
  * - **No `outcome`.** The runner sets the stop's own outcome; this decoder did not see an ending.
  *
- * A `result` line in the snapshot cannot occur (the stop completes on a `user` line, and the
- * snapshot ends there); if one ever did, it is ignored, because the stop is what ended the run.
+ * A `result` line in the snapshot cannot occur (a `result` line is itself a point the stop fires
+ * at, and the snapshot ends before it); if one ever did, it is ignored, because the stop is what
+ * ended the run.
  * A `tool_result` for an undeclared call still throws, as it does for a finished run.
  */
 export function decodeStoppedClaudeStreamJson(stdout: string): DecodedTranscript {
@@ -248,16 +248,27 @@ export function decodeStoppedClaudeStreamJson(stdout: string): DecodedTranscript
 }
 
 /**
- * BATCH-69 — what one stream-json line says about tool calls, for the `stop_when` observer: each
- * `tool_use` block of an `assistant` line as a call (its id, name and LIVE argument text, uncapped),
- * and each `tool_result` block of a `user` line as the id of the call it answers. Subagent lines
- * are read like the main agent's, as the decoder reads them. Any other line yields nothing.
+ * BATCH-69 — what one stream-json line says, for the `stop_when` observer. Every `assistant` line
+ * yields a `message` event first: its `message.id`, whether it is the main agent's (a null or absent
+ * `parent_tool_use_id`) and whether it holds a `tool_use` block. Then each `tool_use` block is a
+ * call (its id, name and LIVE argument text, uncapped), each `tool_result` block of a `user` line
+ * is the id of the call it answers, and a `result` line is the end. Subagent lines are read like
+ * the main agent's, as the decoder reads them. Any other line yields nothing.
  */
 export function readClaudeStreamJsonLine(rawLine: string): TranscriptLineEvent[] {
   const line = parseLine(rawLine);
   if (line === undefined) return [];
   const events: TranscriptLineEvent[] = [];
+  if (line.type === 'result') return [{ kind: 'end' }];
   if (line.type === 'assistant') {
+    const message = isObject(line.message) ? line.message : undefined;
+    const messageId = typeof message?.id === 'string' && message.id ? message.id : undefined;
+    events.push({
+      kind: 'message',
+      ...(messageId ? { id: messageId } : {}),
+      main: line.parent_tool_use_id === null || line.parent_tool_use_id === undefined,
+      hasToolUse: contentBlocks(line).some((block) => block.type === 'tool_use'),
+    });
     for (const block of contentBlocks(line)) {
       if (block.type === 'tool_use' && typeof block.name === 'string' && block.name) {
         const id = typeof block.id === 'string' && block.id ? block.id : undefined;

@@ -37,11 +37,18 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FAKE_CLI = resolve(HERE, 'fixtures/commandTarget/fake-cli.mjs');
 const CAPTURE_FILE = resolve(HERE, '../../batch/spec/fixtures/claude-stream-json/capture.jsonl');
 const CAPTURE = readFileSync(CAPTURE_FILE, 'utf8');
+const INTERLEAVED_FILE = resolve(
+  HERE,
+  '../../batch/spec/fixtures/claude-stream-json/parallel-interleaved.jsonl'
+);
+const INTERLEAVED = readFileSync(INTERLEAVED_FILE, 'utf8');
 
-// The capture's lines, 1-based as the `stream` fake numbers them:
-//   1 system · 2 Read (call A) · 3 Read (call B, parallel with A) · 4 result A · 5 result B
-//   6 Bash · 7 result of Bash · 8–9 final text · 10 result
-// The two Reads are one parallel batch: both calls are printed before either result.
+// Lines are 1-based, as the `stream` fake numbers them.
+//   capture.jsonl: 1 system · 2 Read A · 3 Read B · 4 result A · 5 result B · 6 Bash · 7 result
+//     · 8 thinking · 9 text · 10 result. Lines 2–6 share one (anonymised) message id.
+//   parallel-interleaved.jsonl, a live run: 1 system · 2 Read alpha · 3 result alpha · 4 Read beta
+//     (same message as line 2: a parallel sibling printed after the first result) · 5 result beta
+//     · 6 text (the next message) · 7 result.
 
 let scratch: string;
 beforeAll(() => {
@@ -112,19 +119,22 @@ async function processGone(pid: number): Promise<boolean> {
   return false;
 }
 
-/** The capture without its final `result` line, so the `stream` fake hangs where a real agent
+/** A transcript without its final `result` line, so the `stream` fake hangs where a real agent
  * would still be working: only a stop or the timeout ends it. */
-function unfinishedCapture(): string {
-  const file = join(scratch, 'unfinished.jsonl');
-  writeFileSync(file, `${CAPTURE.trimEnd().split('\n').slice(0, 9).join('\n')}\n`);
+function unfinished(transcript: string, name: string): string {
+  const file = join(scratch, `unfinished-${name}.jsonl`);
+  const lines = transcript.trimEnd().split('\n');
+  writeFileSync(file, `${lines.slice(0, -1).join('\n')}\n`);
   return file;
 }
+const unfinishedCapture = () => unfinished(CAPTURE, 'capture');
+const unfinishedInterleaved = () => unfinished(INTERLEAVED, 'interleaved');
 
 describe('stop_when — a run ended at a chosen call, through a real child', () => {
-  it('stops after the results of the whole parallel batch, then grades the transcript so far', async () => {
+  it('waits for a parallel sibling printed after the first result, then grades the transcript so far', async () => {
     const dir = markerDir('parallel');
     const suite = suiteOf(
-      fakeRun('stream', unfinishedCapture(), dir),
+      fakeRun('stream', unfinishedInterleaved(), dir),
       `
   - id: reads-first
     prompt: p
@@ -143,7 +153,8 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
       outcome: 'stopped',
       stoppedOn: 'Read',
     });
-    // Both Reads and BOTH their results: the stop waited for the sibling of the matching call.
+    // Both Reads and BOTH their results: the stop waited for the sibling of the matching call,
+    // which the agent printed only after the first call's result.
     expect(result.toolCalls?.map((call) => call.name)).toEqual(['Read', 'Read']);
     expect(result.toolResults?.map((r) => r.name)).toEqual(['Read', 'Read']);
     // A stopped run printed no `result` line, so it has no cost and no token counts.
@@ -152,9 +163,9 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
     expect(result.tokensOutput).toBeUndefined();
     expect(classifyEvalExit(summary)).toBe(0);
 
-    // The process was still running after the calls were printed (it waited, then wrote this
-    // marker before printing the first result), so the stop did not fire on the call itself.
-    expect(existsSync(join(dir, 'alive-before-line-4'))).toBe(true);
+    // The process was still running after each call was printed (it waited, then wrote these
+    // markers before printing each result), so the stop fired on neither call nor the first result.
+    expect(existsSync(join(dir, 'alive-before-line-3'))).toBe(true);
     expect(existsSync(join(dir, 'alive-before-line-5'))).toBe(true);
     // ...and it was ended well before its end and its timeout.
     expect(existsSync(join(dir, 'finished'))).toBe(false);
@@ -186,10 +197,10 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
   }, 30_000);
 
   it('grades only the output up to the stop, even when the agent printed past it before the kill', async () => {
-    // `replay` prints the whole capture, `result` line and cost included, in one write and exits
-    // 0 by itself: the stop must still cut the graded transcript at the Reads' results.
+    // `replay` prints the whole transcript, `result` line and cost included, in one write and
+    // exits 0 by itself: the stop must still cut the graded transcript before the next message.
     const suite = suiteOf(
-      fakeRun('replay', CAPTURE_FILE),
+      fakeRun('replay', INTERLEAVED_FILE),
       `
   - id: cut
     prompt: p
@@ -207,7 +218,7 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
 
   it('grades the workspace of a stopped run as it was left', async () => {
     const suite = suiteOf(
-      fakeRun('stream', unfinishedCapture(), '.'),
+      fakeRun('stream', unfinishedInterleaved(), '.'),
       `
   - id: in-workspace
     prompt: p
@@ -215,7 +226,7 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
     workspace: {}
     must_call: [Read]
     stop_when: [{ tool: Read }]
-    must_not_exist: [finished, alive-before-line-7]
+    must_not_exist: [finished]
 `
     );
     const { byId } = await run(suite);

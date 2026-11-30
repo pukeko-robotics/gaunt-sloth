@@ -63,9 +63,9 @@
 //                                                  that carries a tool_result it waits 300ms and
 //                                                  writes <dir>/alive-before-line-<n> (1-based),
 //                                                  proving it was still running after the call was
-//                                                  printed. After the last line it writes
-//                                                  <dir>/finished and never exits, so only a kill
-//                                                  ends it.
+//                                                  printed. One second after the last line it
+//                                                  writes <dir>/finished, and it never exits, so
+//                                                  only a kill ends it.
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -204,6 +204,8 @@ if (mode === 'edit-shared') {
     // from a real agent.
     await new Promise((r) => process.stdout.write(`${line}\n`, r));
   }
+  // A pause first, so a stop that fires on the last line lands before this marker is written.
+  await new Promise((r) => setTimeout(r, 1000));
   writeFileSync(join(dir, 'finished'), '');
   setInterval(() => {}, 1000);
 } else if (mode === 'replay') {

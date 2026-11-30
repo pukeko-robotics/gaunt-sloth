@@ -393,8 +393,9 @@ export interface ToolCallJsonPathCheck extends ToolResultJsonPathCheck {
 }
 
 /**
- * BATCH-69 — one `stop_when` entry on a `command` case: a tool call that ends the run once its
- * result has arrived, after which the transcript so far and the workspace are graded.
+ * BATCH-69 — one `stop_when` entry on a `command` case: a tool call after which the run is ended at
+ * the first safe point (once it and the calls made alongside it have returned; see
+ * `stopWhenObserver.ts`), and the transcript so far and the workspace are graded.
  *
  * The matcher is `tool_call_json_path`'s, applied to ONE call as it streams by: `tool` is a name
  * pattern (`must_call`'s matcher), and `path` with `equals` / `contains` / `matches`, or
@@ -883,7 +884,7 @@ export interface EvalCase {
    */
   gradeWhen?: string[];
   /**
-   * BATCH-69 — the tool calls that end this case's run once their result arrives: the case's
+   * BATCH-69 — the tool calls that end this case's run (at the first safe point after one): the case's
    * `stop_when`, else the suite's `defaults.stop_when` (a case's list REPLACES the default, and a
    * case's `stop_when: []` clears it). Set only on a `command` case whose effective list is
    * non-empty, so every other case keeps its exact shape.

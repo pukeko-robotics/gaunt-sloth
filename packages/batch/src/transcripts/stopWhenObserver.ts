@@ -8,34 +8,48 @@
  * case's entries with `tool_call_json_path`'s matcher (`callSatisfiesStopEntry`), and reports the
  * stop once. The runner then ends the process tree; this module never touches a process.
  *
- * ## When the run stops
+ * ## When the run stops: at the first safe point after the matching call
  *
- * **After the matching call's result has arrived, and only once no call seen so far is still
- * waiting for its result.** Stopping when the call is emitted would kill the tool halfway, and the
- * workspace checks would grade a half-written file. The second half is coordinator ruling 4: when
- * the match is one of several parallel calls, every sibling's result must arrive first, so none of
- * them is killed halfway either.
+ * Stopping when the call is emitted would kill the tool halfway, and the workspace checks would
+ * grade a half-written file. Coordinator ruling 4 extends that to parallel calls: when the match is
+ * one of several `tool_use` blocks in one assistant message, every sibling must have returned too.
  *
- * A batch of parallel calls is NOT identified by the assistant message id. The committed real
- * capture (`packages/batch/spec/fixtures/claude-stream-json/capture.jsonl`) gives the same id to two
- * parallel `Read` calls and to the `Bash` call of the NEXT round, after the Reads' results, so the
- * id cannot tell a sibling from a later call. "Nothing outstanding" needs no id and is a superset of
- * "every call in that message": siblings stream as separate `tool_use` lines before any of their
- * results (lines 1 and 2 of the capture, then 3 and 4), so by the time the first result arrives
- * every sibling is already outstanding. A subagent's calls are outstanding too, so a match while a
- * subagent (`Task`) runs waits for the subagent to return: it is never killed mid-task.
+ * **Claude Code runs each call as soon as its block arrives, so a sibling can appear AFTER an
+ * earlier sibling's result.** A live run (`spec/fixtures/claude-stream-json/parallel-interleaved.jsonl`,
+ * anonymised one id to one id) printed `Read alpha`, alpha's result, then `Read beta` under the SAME
+ * message id 600 ms later, then beta's result. "Nothing outstanding" alone would stop between
+ * alpha's result and beta's call, with beta about to run. And non-partial stream-json has no line
+ * that ends a message, so the message holding the match is known to be complete only when the main
+ * agent's NEXT message starts: the agent is called again only once every result is back.
  *
- * A call with no id can never be paired with its result. Claude Code always sends one; if a decoder
- * ever reported one without, it would stay outstanding, the run would not be stopped, and it would
- * be graded as a run that finished (failing the case when an entry is `required`). That is the safe
- * direction: never a stop that kills a tool.
+ * So the run stops at the first **safe point** after a matching call has been seen. A safe point is
+ * a main-agent `assistant` line that
+ *
+ * - starts a new message (its id differs from the main agent's previous line, or it has none),
+ * - holds no `tool_use` block, and
+ * - arrives while no call seen so far is waiting for its result,
+ *
+ * or the run's terminal `result` line. The stop is reported BEFORE that line: the graded output
+ * ends with the last result of the turn that made the matching call. A new message that opens with
+ * a `tool_use` is not a safe point, because that tool is already running: its call is outstanding
+ * and the observer waits for the next safe point, so the stop can come a step late, but it never
+ * kills a tool. With a thinking model the next message usually opens with a thinking line, which
+ * stops the run one step after the match.
+ *
+ * A subagent's lines (a non-null `parent_tool_use_id`) never make a safe point; its calls are
+ * outstanding like any other, and the `Task` that started it is outstanding until it returns, so a
+ * match made by or during a subagent waits for the subagent to finish.
+ *
+ * The committed BATCH-57 capture (`capture.jsonl`) cannot show a message boundary inside a turn: its
+ * ids were anonymised to one value for two different messages, so it reads there as one message
+ * and a stop on its first `Read` lands only at the final text. The parallel specs use the
+ * interleaved capture instead.
  *
  * ## What is graded
  *
- * {@link StopObserver.push} returns, at the stop, the byte length of stdout up to and including the
- * line that completed it. The runner grades exactly that prefix. Anything the process printed after
- * it, in the same chunk or later, is not part of the run: the process is being ended, and a call it
- * began in that window was never answered.
+ * {@link StopObserver.push} returns, at the stop, the byte length of stdout before the safe-point
+ * line. The runner grades exactly that prefix. Anything after it, in the same chunk or later, is not
+ * part of the run: the process is being ended.
  *
  * ## Lines are split on bytes
  *
@@ -80,23 +94,37 @@ export function createStopObserver(
   let partial: Buffer = Buffer.alloc(0);
   /** Ids of calls requested and not yet answered. */
   const outstanding = new Set<string>();
-  /** The first matching call, once one has been seen. */
-  let match: { name: string; id: string | undefined; answered: boolean } | undefined;
+  /** The name of the first matching call, once one has been seen. */
+  let matched: string | undefined;
+  /** The message id of the main agent's latest line; `null` before the first. */
+  let lastMainMessage: string | undefined | null = null;
   let done = false;
 
-  const readLine = (text: string): boolean => {
+  /** Read one line; `true` when it is a safe point after a match (see the module docblock). */
+  const isSafePoint = (text: string): boolean => {
     for (const event of decoder.readLine(text)) {
-      if (event.kind === 'call') {
+      if (event.kind === 'end') {
+        if (matched !== undefined) return true;
+      } else if (event.kind === 'message') {
+        if (!event.main) continue;
+        const startsMessage = event.id === undefined || event.id !== lastMainMessage;
+        lastMainMessage = event.id;
+        if (matched !== undefined && startsMessage && !event.hasToolUse && outstanding.size === 0) {
+          return true;
+        }
+      } else if (event.kind === 'call') {
         if (event.id !== undefined) outstanding.add(event.id);
-        if (match === undefined && entries.some((entry) => callSatisfiesStopEntry(event, entry))) {
-          match = { name: event.name, id: event.id, answered: false };
+        if (
+          matched === undefined &&
+          entries.some((entry) => callSatisfiesStopEntry(event, entry))
+        ) {
+          matched = event.name;
         }
       } else {
         outstanding.delete(event.callId);
-        if (match !== undefined && match.id === event.callId) match.answered = true;
       }
     }
-    return match !== undefined && match.answered && outstanding.size === 0;
+    return false;
   };
 
   return {
@@ -106,12 +134,12 @@ export function createStopObserver(
       let newline = data.indexOf(NEWLINE);
       while (newline !== -1) {
         const line = data.subarray(0, newline + 1);
-        consumed += line.length;
-        if (readLine(line.toString('utf8'))) {
+        if (isSafePoint(line.toString('utf8'))) {
           done = true;
           partial = Buffer.alloc(0);
-          return { tool: match!.name, stdoutBytes: consumed };
+          return { tool: matched!, stdoutBytes: consumed };
         }
+        consumed += line.length;
         data = data.subarray(newline + 1);
         newline = data.indexOf(NEWLINE);
       }
