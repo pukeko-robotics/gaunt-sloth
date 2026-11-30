@@ -772,6 +772,8 @@ gth eval eval/claude-skills.yaml
 | `timeout_ms` (on a case) | no | Overrides `defaults.timeout_ms` for that case. |
 | `target.grade_when` | no | Run endings to grade instead of reporting as a harness error, such as `[error_max_turns]`. See [Grading a run that hit a limit](#grading-a-run-that-hit-a-limit). |
 | `grade_when` (on a case) | no | Replaces `target.grade_when` for that case. `grade_when: []` restores the default for that case. |
+| `defaults.stop_when` | no | Tool calls that end each case's run once their result arrives, after which the run is graded. See [Ending a run at a chosen tool call](#ending-a-run-at-a-chosen-tool-call). |
+| `stop_when` (on a case) | no | Replaces `defaults.stop_when` for that case. `stop_when: []` lets that case run to its end. |
 
 `run`, `transcript` and `prompt` are set once per suite: a case has no key for them (its own `prompt` is the message), and `run` or `transcript` on a case is refused as an unknown key. Cases that need a different `--max-turns`, `--allowedTools` or any other argument go in a suite of their own; keep the suites in one directory and `gth eval eval/` runs them all under one exit code (see [Running many suites](#running-many-suites)).
 
@@ -788,7 +790,7 @@ A case fails as a harness error (`SUT run failed`, and exit `2` when every case 
 - exits with a non-zero code;
 - prints a transcript with no final `result` line, or one that reports an error, such as `error_max_turns`.
 
-A run that did not finish is not graded, so a turn limit that is too low shows up as a harness error, not as an assertion the agent failed. A suite can opt out of that for the limits it sets on purpose, with `grade_when`.
+A run that did not finish is not graded, so a turn limit that is too low shows up as a harness error, not as an assertion the agent failed. A suite can opt out of that for the limits it sets on purpose, with `grade_when`, and can end a run itself at a chosen tool call, with [`stop_when`](#ending-a-run-at-a-chosen-tool-call).
 
 #### Grading a run that hit a limit
 
@@ -814,7 +816,7 @@ The first case is graded whether the agent finished or stopped at its third turn
 
 - A listed run is graded whatever its exit code. Each entry is a result name exactly as `claude-stream-json` reads it from the `result` line, such as `error_max_turns` or `error_max_budget_usd`. Any result Claude Code prints other than `success` can be listed, including one that is an error rather than a limit, such as `error_during_execution`: listing it grades a run that errored, so list only the endings whose partial transcript you want graded.
 - A result that is not listed is still a harness error, with the same reason as without the key.
-- These are never graded, whatever the list says: a transcript with no `result` line, output the decoder cannot read, a `success` result flagged as an error (it has no name of its own to list, since `success` is refused), a run killed by a signal, a run past its timeout, and a `success` transcript with a non-zero exit code.
+- These are never graded, whatever the list says: a transcript with no `result` line, output the decoder cannot read, a `success` result flagged as an error (it has no name of its own to list, since `success` is refused), a run killed by a signal, a run past its timeout, and a `success` transcript with a non-zero exit code. The one exception is a run gth itself ended at a [`stop_when`](#ending-a-run-at-a-chosen-tool-call) call: it has no `result` line and is killed, and is graded.
 - A case's `grade_when` replaces the target's rather than adding to it. The key is refused on any target but `command`, and so are `success`, an empty entry and an entry that is not a string.
 - A graded run that did not end in `success` says so. Its `<id>.json` and its entry in `results.json` carry `"outcome": "error_max_turns"` after `sutOk`, and its console row reads `PASS  loads-the-review-skill (ended on error_max_turns)`. On a [repeated case](#repeated-cases) the outcome is on each run that had one, and the runs row reads `1: PASS (ended on error_max_turns)`. A run that finished has no `outcome`, so a suite without `grade_when` writes exactly the output it did before.
 - With `repeat`, each run is graded on its own ending, and the pass rate counts capped runs that were graded like any other. On a case with a [workspace](#workspaces), `file_contains`, `must_not_exist` and the `after` steps run on a graded run as on a finished one.
@@ -829,6 +831,8 @@ How the decoder ends decides whether a case can be graded:
 - **A run that finished:** return the transcript with no `outcome`, or with `outcome: "success"`.
 - **A run that reached its end without finishing,** such as at a step or budget cap: return what it did, with `outcome` set to a name for that ending, such as `"hit_step_limit"`, and `outcomeReason` set to the sentence to report when the case does not list that name in [`grade_when`](#grading-a-run-that-hit-a-limit). A case that lists it is graded on what you returned; any other case is a harness error with `outcomeReason` as its reason. `outcome` must be a non-empty string: any other value fails the case as a harness error naming the decoder.
 - **Output that does not describe a run that reached its end,** because it was cut off, is garbled or has no final result: throw. The message becomes the case's harness-error reason, and a thrown error is never graded, whatever `grade_when` lists.
+
+A decoder module reads the output only after the run ends, so it cannot stop one: a suite that gives a case [`stop_when`](#ending-a-run-at-a-chosen-tool-call) with a decoder module is refused when it loads.
 
 ```js
 // eval/my-agent-decoder.mjs
@@ -846,6 +850,34 @@ target:
   transcript: ./my-agent-decoder.mjs
   prompt: stdin
 ```
+
+#### Ending a run at a chosen tool call
+
+Some cases test a decision the agent makes early in a long job, such as which review comment it starts on. List the calls that mark the decision in `stop_when`, and `gth eval` ends the run once the first such call's result has arrived, then grades the transcript up to that point and the workspace as the agent left it. In the suite from [A stand-in command](#a-stand-in-command):
+
+```yaml
+cases:
+  - id: reads-before-it-changes-anything
+    prompt: "Address the review comments on pull request 7."
+    stop_when:
+      - { tool: Edit }
+      - { tool: Write }
+      - { tool: Bash, path: command, matches: "^gh pr comment" }
+    after:
+      - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr view 7", exit_code: 0 }
+```
+
+The run ends at the agent's first edit, file write or `gh pr comment`, whichever comes first, and the case checks that by then it had read the pull request.
+
+- **The matcher is `tool_call_json_path`'s.** `tool` is a tool name or a glob such as `mcp__github_*`, and `path` with `equals`, `contains` or `matches`, or `present: false`, is read against the call's arguments. `path` is optional: `{ tool: Edit }` matches any call to `Edit`. `all_calls` and `none` are refused, because a stop is decided on one call as it arrives. The arguments are read from the agent's output as it runs, so a `path` entry needs no [`evalToolCallArgs`](configuration/output.md#recorded-tool-call-arguments-evaltoolcallargs) and is not limited by [`toolResultCaptureMaxBytes`](configuration/output.md#recorded-tool-result-size-toolresultcapturemaxbytes).
+- **When the run stops:** after the matching call's result arrives, and once every other call the agent has started has returned too, so no tool is killed halfway. A match among parallel calls waits for all of them, and a match while a subagent is working waits for the subagent to finish. gth then ends the command and the processes it started, the way a timeout does.
+- **What is graded:** the calls, results and text up to the stop; anything the agent printed after it is not. The answer is the last text the agent printed before the stop, or empty, so most stopped cases assert on calls and the workspace rather than on the answer.
+- **How it is reported:** the case's console row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`, naming the call that matched, and its `<id>.json` and its entry in `results.json` carry `"outcome": "stopped"` and `"stoppedOn": "Edit"`. A stopped run is graded whatever the command's exit code, and needs no `grade_when`.
+- **A run that never matches** is graded as a run that finished. When the call must happen, set `required: true` on its entry: a run that ends without being stopped then fails the case, naming the entry. A run stopped by any entry satisfies the list.
+- **Timeout:** whichever comes first, the stop or `timeout_ms`, ends the run. A run that never matches and never ends is still a harness error at its timeout.
+- **Cost:** Claude Code prints its cost only on its final `result` line, which a stopped run never reaches, so a stopped case has no `costUsd` and the cost line counts it as unreported.
+- `stop_when` in `defaults` applies to every case; a case's own list replaces it, and `stop_when: []` lets that case run to its end. The key is refused on any target but `command`, and with a [decoder module](#the-command-target); `claude-stream-json` supports it.
+- `--keep-transcripts` keeps everything the command printed, including any lines after the stop.
 
 #### Cost reported by the agent
 

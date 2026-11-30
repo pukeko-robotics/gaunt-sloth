@@ -186,8 +186,8 @@ function checkToolCallJsonPath(
 /**
  * BATCH-69 — whether ONE call satisfies a `stop_when` entry: its name matches the entry's `tool`
  * pattern (`must_call`'s matcher) and, when the entry has a `path`, its arguments satisfy the path
- * check exactly as one call is judged for `tool_call_json_path` ({@link evaluateCallAgainstCheck},
- * the evaluator shared with `tool_result_json_path`). An entry without a `path` matches any call to
+ * check exactly as one call is judged for `tool_call_json_path` (`evaluateCallAgainstCheck`, the
+ * evaluator shared with `tool_result_json_path`). An entry without a `path` matches any call to
  * a matching tool.
  *
  * `args` is the call's live, UNCAPPED argument text as the transcript streamed it. It is never the

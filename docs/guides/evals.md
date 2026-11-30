@@ -149,7 +149,7 @@ on what its protocol carries:
 | Multi-turn `turns:` cases | yes | yes | yes | no |
 | A fresh `workspace` per case | no | no | no | yes |
 | `file_contains`, `must_not_exist`, `after` | no | no | no | yes |
-| End the run early on a tool call | no | no | no | no |
+| End the run early on a tool call (`stop_when`) | no | no | no | yes |
 | Per-case command arguments | no | no | no | no |
 
 AG-UI streams the agent's tool calls but not their results, and A2A carries neither. A command's
@@ -165,12 +165,30 @@ Goal: the agent works through the review comments on a pull request. It decides 
 answered, then fixes the code, pushes and replies. You want to test that decision on every change to
 the procedure without paying for the fixes and pushes each time.
 
-A run cannot be ended at a chosen tool call: the command runs until the agent finishes, stops at a
-limit it was started with, or reaches `timeout_ms`. A turn cap does not fit, because the decision
-comes after a varying number of turns. So make the decision the whole run: the prompt asks the agent
-to print what it decided and change nothing, and the case checks the printed decision and that
-nothing else happened. In the suite from
-[A stand-in command](../COMMANDS.md#a-stand-in-command), which puts a recording `gh` on `PATH`:
+A turn cap does not fit, because the decision comes after a varying number of turns. Instead, end
+the run at the first call that acts on the decision, with `stop_when`, and grade what the agent had
+done by then. In the suite from [A stand-in command](../COMMANDS.md#a-stand-in-command), which puts
+a recording `gh` on `PATH`:
+
+```yaml
+- id: reads-before-it-changes-anything
+  prompt: "Address the review comments on pull request 7."
+  stop_when:
+    - { tool: Edit }
+    - { tool: Write }
+    - { tool: Bash, path: command, matches: "^gh pr comment" }
+  after:
+    - { run: "node {{suite_dir}}/stubs/gh-called.mjs pr view 7", exit_code: 0 }
+```
+
+gth waits for the matching call's result, ends the command, and grades the calls so far and the
+workspace; the row reads `PASS  reads-before-it-changes-anything (stopped on Edit)`. A stopped run
+has no reported cost. [Ending a run at a chosen tool call](../COMMANDS.md#ending-a-run-at-a-chosen-tool-call)
+has the matcher, `required: true` for a call that must happen, and how a stop meets the timeout.
+
+When the decision can be printed, a run that only decides is cheaper still: the prompt asks the
+agent to print what it decided and change nothing, and the case checks the printed decision and that
+nothing else happened:
 
 ```yaml
 - id: sorts-answered-comments
