@@ -32,11 +32,16 @@
  * A case with a `stop_when` list is ended by gth at the first safe point after a matching call: once
  * that call and every call made alongside it have returned and the agent's next step has begun
  * without a tool call (the rule, and why it needs the message boundary, is `stopWhenObserver.ts`'s).
- * It is ended through the SAME kill ladder as the timeout: the tree is sent
- * SIGTERM, then SIGKILL, and the run settles without waiting for `'close'`. The observer that fires
+ * The whole tree is then force-killed at once (SIGKILL; `taskkill /T /F` on Windows), with no
+ * SIGTERM grace, and the run settles without waiting for `'close'`, as after the timeout's SIGKILL.
+ * The stop skips the timeout's grace on purpose (coordinator ruling): it fires only where no tool
+ * is running, so there is nothing to shut down gracefully, and a grace only lets the agent keep
+ * working. Windows cannot end a console process without `/F`, so under a grace the agent would run
+ * on for the whole three seconds and could start its next tool before the workspace is graded. The
+ * timeout keeps its SIGTERM-then-SIGKILL ladder. The observer that fires
  * the kill sets {@link CommandRunResult.stop}, and everything downstream reads that field alone,
- * never the exit code or signal: on POSIX the stopped process usually dies of SIGTERM (no exit
- * code), but on Windows `taskkill /T /F` leaves a numeric one, and a fast agent may have exited by
+ * never the exit code or signal: on POSIX the stopped process dies of SIGKILL (no exit code), but
+ * on Windows `taskkill /T /F` leaves a numeric one, and a fast agent may have exited by
  * itself before the kill landed.
  *
  * **Whichever of the stop and the timeout fires first wins.** A stop clears the timeout timer, and
@@ -153,7 +158,7 @@ export interface CommandSpawnRequest {
   env: NodeJS.ProcessEnv;
   /**
    * BATCH-69 — the case's `stop_when` observer, fed every stdout chunk. When it reports a stop, the
-   * process tree is ended through the timeout's kill ladder and the result carries
+   * process tree is force-killed at once (no SIGTERM grace) and the result carries
    * {@link CommandRunResult.stop}. Absent for a case without `stop_when` and for workspace steps.
    */
   stopObserver?: StopObserver;
@@ -300,31 +305,31 @@ export function runCommandProcess(request: CommandSpawnRequest): Promise<Command
     };
 
     /**
-     * End the tree: SIGTERM, then SIGKILL after the grace, then settle even if `'close'` never
-     * comes. A grandchild that outlived the kill can hold the pipes open, and waiting on them is the
-     * hang the timeout exists to prevent. Used by the timeout and by a BATCH-69 stop alike.
+     * SIGKILL the tree, then settle even if `'close'` never comes. A grandchild that outlived the
+     * kill can hold the pipes open, and waiting on them is the hang the timeout exists to prevent.
      */
-    const killTree = (): void => {
-      killProcessGroup(child, 'SIGTERM');
+    const forceKillTree = (): void => {
+      killProcessGroup(child, 'SIGKILL');
       timers.push(
         setTimeout(() => {
-          killProcessGroup(child, 'SIGKILL');
-          timers.push(
-            setTimeout(() => {
-              child.stdout?.destroy();
-              child.stderr?.destroy();
-              finish(null);
-            }, SETTLE_AFTER_KILL_MS)
-          );
-        }, KILL_GRACE_MS)
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish(null);
+        }, SETTLE_AFTER_KILL_MS)
       );
+    };
+
+    /** The timeout's ladder: SIGTERM, then {@link forceKillTree} after the grace. */
+    const killTreeGracefully = (): void => {
+      killProcessGroup(child, 'SIGTERM');
+      timers.push(setTimeout(forceKillTree, KILL_GRACE_MS));
     };
 
     const timeoutTimer = setTimeout(() => {
       // A stop that already fired owns the run; see the module docblock ("whichever fires first").
       if (stop !== undefined) return;
       timedOut = true;
-      killTree();
+      killTreeGracefully();
     }, request.timeoutMs);
     timers.push(timeoutTimer);
 
@@ -334,7 +339,14 @@ export function runCommandProcess(request: CommandSpawnRequest): Promise<Command
       stop = request.stopObserver.push(chunk);
       if (stop !== undefined) {
         clearTimeout(timeoutTimer);
-        killTree();
+        // BATCH-69 coordinator ruling: a stop force-kills at once, on every platform, with no
+        // SIGTERM grace. It fires only at a safe point, where no tool is running, so a graceful
+        // shutdown has nothing to finish and a grace would only let the agent keep working: on
+        // Windows `taskkill` without `/F` cannot end a console process, so the agent ran on for the
+        // whole grace, and on POSIX an agent that ignores SIGTERM does the same. In that window it
+        // can start its next tool, and the workspace would be graded after it moved on. The
+        // timeout keeps its SIGTERM-then-SIGKILL ladder.
+        forceKillTree();
       }
     });
     child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
@@ -600,7 +612,7 @@ export function buildCommandRunCell(
    *
    * BATCH-69 — a run gth stopped at a `stop_when` call never reaches here either: it is graded by
    * `gradeStoppedRun` before any of this, on the flag the stop set, so the null exit code of a
-   * SIGTERM'd process cannot turn it into a harness error.
+   * killed process cannot turn it into a harness error.
    */
   function gradedEnding(outcome: string, caseId: string, exitCode: number | null): boolean {
     if (exitCode === null) return false;

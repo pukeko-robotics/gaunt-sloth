@@ -57,15 +57,20 @@
 //                                                  directory on Windows, a symlink elsewhere
 //
 // BATCH-69 `stop_when` mode.
-//   fake-cli.mjs stream <transcript> <dir> [prompt | ignore-term]
+//   fake-cli.mjs stream <transcript> <dir> [prompt | flags]
 //                                                  write its pid to <dir>/pid, then print the
 //                                                  transcript a line at a time. Before each line
 //                                                  that carries a tool_result it waits 300ms and
 //                                                  writes <dir>/alive-before-line-<n> (1-based),
 //                                                  proving it was still running after the call was
-//                                                  printed. One second after the last line it
-//                                                  writes <dir>/finished, and it never exits, so
-//                                                  only a kill ends it.
+//                                                  printed. After the last line it writes
+//                                                  <dir>/printed-all; one second later it writes
+//                                                  <dir>/finished, and it never exits, so only a
+//                                                  kill ends it. Flags, comma-separated:
+//                                                  ignore-term (survive SIGTERM), hold-pipes (a
+//                                                  grandchild in its own group holds stdout and
+//                                                  stderr open; pid in <dir>/grandchild), gated
+//                                                  (print the last line only once <dir>/go exists).
 import { spawn, spawnSync } from 'node:child_process';
 import {
   appendFileSync,
@@ -190,9 +195,22 @@ if (mode === 'edit-shared') {
   symlinkSync(target, path, type);
   answer('done');
 } else if (mode === 'stream') {
-  const [file, dir, flag] = rest;
-  // `ignore-term` (with no prompt): survive SIGTERM, so only the SIGKILL that follows ends it.
-  if (flag === 'ignore-term') process.on('SIGTERM', () => {});
+  const [file, dir, flagList] = rest;
+  // Flags, comma-separated, in place of a prompt: an unknown word (the runner's prompt) is ignored.
+  const flags = new Set((flagList ?? '').split(','));
+  // `ignore-term`: survive SIGTERM, so only a SIGKILL ends it.
+  if (flags.has('ignore-term')) process.on('SIGTERM', () => {});
+  // `hold-pipes`: start a grandchild in its own process group that inherits stdout and stderr, so
+  // a kill of our group leaves the pipes open and the runner sees no 'close' until it settles
+  // without one. Its pid goes to <dir>/grandchild, for the spec to clean up.
+  if (flags.has('hold-pipes')) {
+    const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: ['ignore', 'inherit', 'inherit'],
+      detached: true,
+    });
+    grandchild.unref();
+    writeFileSync(join(dir, 'grandchild'), String(grandchild.pid));
+  }
   writeFileSync(join(dir, 'pid'), String(process.pid));
   const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean);
   for (const [index, line] of lines.entries()) {
@@ -200,10 +218,15 @@ if (mode === 'edit-shared') {
       await new Promise((r) => setTimeout(r, 300));
       writeFileSync(join(dir, `alive-before-line-${index + 1}`), '');
     }
+    // `gated`: hold the LAST line back until <dir>/go exists, so the spec decides when it prints.
+    if (flags.has('gated') && index === lines.length - 1) {
+      while (!existsSync(join(dir, 'go'))) await new Promise((r) => setTimeout(r, 20));
+    }
     // Wait for each line to be flushed, so the runner sees lines in separate chunks as it would
     // from a real agent.
     await new Promise((r) => process.stdout.write(`${line}\n`, r));
   }
+  writeFileSync(join(dir, 'printed-all'), '');
   // A pause first, so a stop that fires on the last line lands before this marker is written.
   await new Promise((r) => setTimeout(r, 1000));
   writeFileSync(join(dir, 'finished'), '');

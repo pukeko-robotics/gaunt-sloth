@@ -32,6 +32,9 @@ const { decodeClaudeStreamJson } =
   await import('@gaunt-sloth/batch/transcripts/claudeStreamJson.js');
 const { buildCommandRunCell, runCommandProcess } =
   await import('#src/commands/commandEvalRunner.js');
+const { createStopObserver } = await import('@gaunt-sloth/batch/transcripts/stopWhenObserver.js');
+const { readClaudeStreamJsonLine } =
+  await import('@gaunt-sloth/batch/transcripts/claudeStreamJson.js');
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const FAKE_CLI = resolve(HERE, 'fixtures/commandTarget/fake-cli.mjs');
@@ -117,6 +120,16 @@ async function processGone(pid: number): Promise<boolean> {
     }
   }
   return false;
+}
+
+/** Kill the process whose pid is in `pidFile`, if the file exists and the process is alive. */
+function killQuietly(pidFile: string): void {
+  if (!existsSync(pidFile)) return;
+  try {
+    process.kill(Number(readFileSync(pidFile, 'utf8')), 'SIGKILL');
+  } catch {
+    // Already gone.
+  }
 }
 
 /** A transcript without its final `result` line, so the `stream` fake hangs where a real agent
@@ -235,20 +248,17 @@ describe('stop_when — a run ended at a chosen call, through a real child', () 
   }, 30_000);
 });
 
-describe('stop_when — the stop and the timeout', () => {
-  it('a stop owns the run: a timeout falling while the stopped tree is still dying is not reported', async () => {
-    // The agent ignores SIGTERM, so the stopped tree lives through the 3 s grace until SIGKILL.
-    // The 2 s timeout falls inside that window and must neither fire nor mark the run timed out.
-    const dir = markerDir('stop-owns');
-    const { createStopObserver } =
-      await import('@gaunt-sloth/batch/transcripts/stopWhenObserver.js');
-    const { readClaudeStreamJsonLine } =
-      await import('@gaunt-sloth/batch/transcripts/claudeStreamJson.js');
+describe('stop_when — the stop force-kills', () => {
+  it('ends an agent that ignores SIGTERM at once, before it can do more work', async () => {
+    // An agent that ignores SIGTERM stands in for Windows, where `taskkill` without `/F` cannot end
+    // a console process. Under a SIGTERM grace this fake would live on and write `finished` a second
+    // after the safe point; the stop must leave it no time to.
+    const dir = markerDir('force-kill');
     const result = await runCommandProcess({
-      argv: [process.execPath, FAKE_CLI, 'stream', unfinishedCapture(), dir, 'ignore-term'],
+      argv: [process.execPath, FAKE_CLI, 'stream', unfinishedInterleaved(), dir, 'ignore-term'],
       prompt: '',
       promptDelivery: 'none',
-      timeoutMs: 2_000,
+      timeoutMs: 20_000,
       cwd: scratch,
       env: process.env,
       stopObserver: createStopObserver([{ tool: 'Read' }], {
@@ -256,8 +266,89 @@ describe('stop_when — the stop and the timeout', () => {
       }),
     });
     expect(result.stop?.tool).toBe('Read');
-    expect(result.timedOut).toBe(false);
     expect(await processGone(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(true);
+    // Give a survivor the time it would need, then check it did nothing more.
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(existsSync(join(dir, 'finished'))).toBe(false);
+  }, 30_000);
+});
+
+describe('stop_when — the stop and the timeout', () => {
+  it('a stop owns the run: a timeout falling while the stopped run is still settling is not reported', async () => {
+    // The stop force-kills the agent, but a grandchild in its own process group holds the output
+    // pipes open, so the run settles only SETTLE_AFTER_KILL_MS (1 s) after the kill. The fake holds
+    // its last line, the safe point, until `go`, written 600 ms before the 4 s timeout: the stop
+    // fires then, and the timeout falls inside the settling second. It must neither fire nor mark
+    // the run timed out.
+    const dir = markerDir('stop-owns');
+    const timeoutMs = 4_000;
+    const started = Date.now();
+    const go = setTimeout(() => writeFileSync(join(dir, 'go'), ''), timeoutMs - 600);
+    try {
+      const result = await runCommandProcess({
+        argv: [
+          process.execPath,
+          FAKE_CLI,
+          'stream',
+          unfinishedInterleaved(),
+          dir,
+          'hold-pipes,gated',
+        ],
+        prompt: '',
+        promptDelivery: 'none',
+        timeoutMs,
+        cwd: scratch,
+        env: process.env,
+        stopObserver: createStopObserver([{ tool: 'Read' }], {
+          readLine: readClaudeStreamJsonLine,
+        }),
+      });
+      expect(result.stop?.tool).toBe('Read');
+      expect(result.timedOut).toBe(false);
+      // The race really happened: the run settled after the timeout's moment. Not on Windows,
+      // where `taskkill /T /F` also ends the grandchild, so the pipes close at once and the run
+      // settles before the timeout could fall; there the spec shows only that the stop is reported.
+      if (process.platform !== 'win32') {
+        expect(Date.now() - started).toBeGreaterThanOrEqual(timeoutMs);
+      }
+      expect(await processGone(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(true);
+    } finally {
+      clearTimeout(go);
+      killQuietly(join(dir, 'grandchild'));
+    }
+  }, 30_000);
+
+  it('a timeout owns the run: a safe point printed after it fired is not a stop, and the run is a harness error', async () => {
+    // The agent ignores SIGTERM, so it lives through the timeout's 3 s grace. It holds back its
+    // last line, the safe point after the matching Read, until `go`, written 300 ms after the
+    // 2.5 s timeout fell, and prints it inside the grace. The observer must not be fed any more:
+    // a stop recorded now would grade a run that blew its timeout.
+    const dir = markerDir('timeout-owns');
+    const suite = suiteOf(
+      fakeRun('stream', unfinishedInterleaved(), dir, 'ignore-term,gated'),
+      `
+  - id: late
+    prompt: p
+    timeout_ms: 2500
+    must_call: [Read]
+    stop_when: [{ tool: Read }]
+`
+    );
+    const go = setTimeout(() => writeFileSync(join(dir, 'go'), ''), 2_800);
+    try {
+      const { summary, byId } = await run(suite);
+      expect(byId.late.sutOk).toBe(false);
+      expect(byId.late.reasons[0]).toMatch(/2500ms timeout and its process tree was killed/);
+      expect('outcome' in byId.late).toBe(false);
+      expect('stoppedOn' in byId.late).toBe(false);
+      expect(classifyEvalExit(summary)).toBe(2);
+      // The safe point really was printed while the run was alive, so the observer could have
+      // fired on it.
+      expect(existsSync(join(dir, 'printed-all'))).toBe(true);
+      expect(await processGone(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(true);
+    } finally {
+      clearTimeout(go);
+    }
   }, 30_000);
 });
 
@@ -298,18 +389,19 @@ describe('stop_when — a run that never matches', () => {
       `
   - id: hangs
     prompt: p
-    timeout_ms: 2500
+    timeout_ms: 4000
     must_call: [Read]
     stop_when: [{ tool: Write, required: true }]
 `
     );
     const { summary, byId } = await run(suite);
     expect(byId.hangs.sutOk).toBe(false);
-    expect(byId.hangs.reasons[0]).toMatch(/2500ms timeout and its process tree was killed/);
+    expect(byId.hangs.reasons[0]).toMatch(/4000ms timeout and its process tree was killed/);
     expect('outcome' in byId.hangs).toBe(false);
     expect(classifyEvalExit(summary)).toBe(2);
-    // It ran to the end of its output first, so nothing stopped it but the timeout.
-    expect(existsSync(join(dir, 'finished'))).toBe(true);
+    // It printed all of its output first (about a second in, three seconds before the timeout),
+    // so nothing stopped it but the timeout.
+    expect(existsSync(join(dir, 'printed-all'))).toBe(true);
     expect(await processGone(Number(readFileSync(join(dir, 'pid'), 'utf8')))).toBe(true);
   }, 30_000);
 });
