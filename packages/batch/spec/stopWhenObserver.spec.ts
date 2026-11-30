@@ -134,6 +134,18 @@ describe('createStopObserver — when the run stops', () => {
     expect(feed([{ tool: 'Edit' }], chunks)?.index).toBe(4);
   });
 
+  it('does not stop at a text line inside the same message: a sibling call may still follow it', () => {
+    const chunks = [
+      use('m1', 'e', 'Edit'),
+      answer('e'),
+      text('m1'), // the same message goes on, and its next block is another call
+      use('m1', 'b', 'Bash'),
+      answer('b'),
+      text('m2'),
+    ];
+    expect(feed([{ tool: 'Edit' }], chunks)?.index).toBe(5);
+  });
+
   it('stops at the terminal result line when no other safe point came', () => {
     const chunks = [
       use('m1', 'e', 'Edit'),
