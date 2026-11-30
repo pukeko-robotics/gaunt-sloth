@@ -393,6 +393,34 @@ export interface ToolCallJsonPathCheck extends ToolResultJsonPathCheck {
 }
 
 /**
+ * BATCH-69 — one `stop_when` entry on a `command` case: a tool call that ends the run once its
+ * result has arrived, after which the transcript so far and the workspace are graded.
+ *
+ * The matcher is `tool_call_json_path`'s, applied to ONE call as it streams by: `tool` is a name
+ * pattern (`must_call`'s matcher), and `path` with `equals` / `contains` / `matches`, or
+ * `present: false`, is read against that call's arguments. Unlike `tool_call_json_path`, `path` is
+ * optional: an entry with only `tool` stops on any call to a matching tool. `all_calls` and `none`
+ * are refused at parse, because they quantify over every call of a finished run and mean nothing
+ * for a single call seen mid-run.
+ */
+export interface StopWhenEntry {
+  /** Tool-name pattern (exact or glob) the call must match. */
+  tool: string;
+  /** The argument path to check; absent = any call to a matching tool. */
+  path?: string;
+  equals?: unknown;
+  contains?: string;
+  matches?: RegExp;
+  /** `false` = the path must NOT resolve in the call's arguments. Needs {@link path}. */
+  present?: false;
+  /**
+   * `true` = a run that ends without being stopped FAILS the case, naming this entry. Absent = such
+   * a run is graded as a finished one.
+   */
+  required?: true;
+}
+
+/**
  * One `tool_trajectory` assertion (BATCH-54): the ORDER the run's tools were called in, graded
  * against the run's (or turn's) `toolCalls`. Each pattern (exact or glob, `must_call`'s matcher)
  * consumes one call. Not strict, the patterns must match an ordered subsequence of the calls; strict,
@@ -848,6 +876,13 @@ export interface EvalCase {
    * `success` or an empty string.
    */
   gradeWhen?: string[];
+  /**
+   * BATCH-69 — the tool calls that end this case's run once their result arrives: the case's
+   * `stop_when`, else the suite's `defaults.stop_when` (a case's list REPLACES the default, and a
+   * case's `stop_when: []` clears it). Set only on a `command` case whose effective list is
+   * non-empty, so every other case keeps its exact shape.
+   */
+  stopWhen?: StopWhenEntry[];
 }
 
 /**
@@ -1136,6 +1171,13 @@ export interface EvalCaseResult {
    * its exact output. On a repeated case it is on each entry of {@link runs}, not on the case.
    */
   outcome?: string;
+  /**
+   * BATCH-69 — the name of the tool call a `stop_when` entry stopped the run on, set together with
+   * `outcome: "stopped"`. It is what the text report prints as `(stopped on Edit)`; the report reads
+   * this field rather than the outcome string, because a custom decoder may name an outcome of its
+   * own `stopped`. Omitted on every run that was not stopped.
+   */
+  stoppedOn?: string;
   answer?: string;
   tokensInput?: number;
   tokensOutput?: number;

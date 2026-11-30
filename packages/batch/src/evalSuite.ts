@@ -18,6 +18,8 @@ import {
 import {
   builtInTranscriptDecoderNames,
   isTranscriptDecoderModulePath,
+  stoppableTranscriptDecoderNames,
+  transcriptDecoderCanStop,
 } from '#src/transcripts/registry.js';
 import {
   COMMAND_TARGET_DEFAULT_TIMEOUT_MS,
@@ -42,6 +44,7 @@ import type {
   EvalTarget,
   EvalTurn,
   ForcedByMechanism,
+  StopWhenEntry,
   ToolCallJsonPathCheck,
   ToolTrajectoryCheck,
 } from '#src/evalTypes.js';
@@ -324,6 +327,23 @@ const RawGradeWhenSchema = z.array(
     )
 );
 
+/**
+ * BATCH-69 — one raw `stop_when` entry: the `tool_call_json_path` shape with `path` optional, plus
+ * `required`. `all_calls` and `none` are accepted by the schema only so that {@link parseStopWhen}
+ * can refuse them with the reason, rather than as an unknown key.
+ */
+const RawStopWhenEntrySchema = suiteObject({
+  tool: z.string().regex(/\S/, 'stop_when entry must have a non-empty tool pattern'),
+  path: z.string().min(1, 'stop_when entry path must not be empty').optional(),
+  equals: z.unknown().optional(),
+  contains: z.string().optional(),
+  matches: z.string().optional(),
+  present: z.boolean().optional(),
+  required: z.boolean().optional(),
+  all_calls: z.boolean().optional(),
+  none: z.boolean().optional(),
+});
+
 const RawCaseSchema = RawAssertionsSchema.extend({
   id: z
     .string()
@@ -375,6 +395,9 @@ const RawCaseSchema = RawAssertionsSchema.extend({
   // BATCH-62: this case's graded run endings, REPLACING `target.grade_when`; `[]` restores the
   // strict default. `command` target only.
   grade_when: RawGradeWhenSchema.optional(),
+  // BATCH-69: the tool calls that end this case's run, REPLACING `defaults.stop_when`; `[]` clears
+  // the default. `command` target only.
+  stop_when: z.array(RawStopWhenEntrySchema).optional(),
   // BATCH-34: accepted at case level ONLY so a misplaced one is an error instead of a silence.
   // Negotiation context is per-round and belongs on a `turns:` entry — see the guard in the parse.
   justification: z.string().optional(),
@@ -515,6 +538,8 @@ const RawSuiteSchema = suiteObject({
     // BATCH-60: every case's run count and required pass rate unless the case sets its own.
     repeat: RawRepeatSchema.optional(),
     pass_rate: RawPassRateSchema.optional(),
+    // BATCH-69: every case's `stop_when` unless the case sets its own. `command` target only.
+    stop_when: z.array(RawStopWhenEntrySchema).optional(),
   }).optional(),
   // BATCH-25: the classifier layer. All three are optional and inert when absent, so every #405-era
   // suite parses to exactly the same `EvalSuite` it did before.
@@ -590,6 +615,10 @@ type RawAssertions = z.infer<typeof RawAssertionsSchema>;
  *   tool assertion, including `must_error`/`tool_result_json_path`, IS supported for `command`.
  * - `grade_when` (BATCH-62, on the target or a case) on any target but `command`; an entry that is
  *   not a string, is empty, or is `success`. See `RawGradeWhenSchema`.
+ * - `stop_when` (BATCH-69, in `defaults` or on a case) on any target but `command`; on a case whose
+ *   target's `transcript` cannot stop a run (a custom decoder module); an entry with more than one
+ *   operator, an operator or `present` without a `path`, an invalid `matches` pattern, `present:
+ *   false` with an operator, or `all_calls` / `none`. See `parseStopWhen`.
  * - `workspace` (BATCH-58, in `defaults` or on a case) on any target but `command`; a workspace
  *   `template` that does not exist as a directory (resolved against the suite's directory); a
  *   `setup` line that does not split into argv; an unknown `{{…}}` token, or a `{{`/`}}` that is
@@ -855,12 +884,17 @@ export function parseEvalSuite(
     const stray = (['run', 'transcript', 'prompt', 'grade_when'] as const).filter(
       (key) => data.target[key] !== undefined
     );
+    // BATCH-69 — `stop_when` too: only the command runner watches a process's output as it streams
+    // and can end it, so on any other target the list would stop nothing and every case would run
+    // to its end while the author believed it was cut at the decision.
     const strayCaseKeys = [
       ...(data.defaults?.timeout_ms !== undefined ? ['defaults.timeout_ms'] : []),
       ...(data.defaults?.workspace !== undefined ? ['defaults.workspace'] : []),
+      ...(data.defaults?.stop_when !== undefined ? ['defaults.stop_when'] : []),
       ...data.cases.flatMap((rawCase) => [
         ...(rawCase.timeout_ms !== undefined ? [`case "${rawCase.id}" timeout_ms`] : []),
         ...(rawCase.grade_when !== undefined ? [`case "${rawCase.id}" grade_when`] : []),
+        ...(rawCase.stop_when !== undefined ? [`case "${rawCase.id}" stop_when`] : []),
         ...(rawCase.workspace !== undefined ? [`case "${rawCase.id}" workspace`] : []),
         // BATCH-59 — the workspace assertions need a workspace, so they are refused wherever one
         // is, and for the same reason.
@@ -909,6 +943,12 @@ export function parseEvalSuite(
           templateChecks,
           suffix
         )
+      : undefined;
+  // BATCH-69 — the default `stop_when`, validated even when every case replaces it, like the default
+  // workspace above. Any other target with the key was refused above.
+  const defaultStopWhen =
+    data.defaults?.stop_when !== undefined
+      ? parseStopWhen(data.defaults.stop_when, 'defaults.stop_when', suffix)
       : undefined;
 
   // Suite-level identity matrix (BATCH-12). Validate the names here (plain, path-safe, unique) so
@@ -1310,6 +1350,7 @@ export function parseEvalSuite(
       ...(workspaceChecks !== undefined ? { workspaceChecks } : {}),
       ...resolveCaseRepeat(rawCase, data.defaults, suffix),
       ...resolveCaseGradeWhen(rawCase.grade_when, data.target.grade_when, target),
+      ...resolveCaseStopWhen(rawCase, defaultStopWhen, target, suffix),
     };
   });
 
@@ -1508,7 +1549,8 @@ function buildCommandTarget(
     throw new Error(
       `Invalid eval suite${suffix}: a "command" target does not take ` +
         `${foreign.map((key) => `\`${key}\``).join(', ')} — the command runs its own agent with its ` +
-        'own configuration. It takes `run`, `transcript`, `prompt` and `grade_when`.'
+        'own configuration. It takes `run`, `transcript`, `prompt` and `grade_when`, and its cases ' +
+        'take `stop_when`.'
     );
   }
   const run = raw.run?.trim();
@@ -1577,6 +1619,115 @@ function resolveCaseGradeWhen(
   if (target.type !== 'command') return {};
   const effective = caseList ?? targetList ?? [];
   return effective.length > 0 ? { gradeWhen: [...new Set(effective)] } : {};
+}
+
+/**
+ * BATCH-69 — the case's effective `stop_when`: its own list, else `defaults.stop_when`. A case's
+ * list REPLACES the default rather than adding to it, and `stop_when: []` on a case clears it, the
+ * way `grade_when` combines with the target's list: a case that grades the whole job must be able to
+ * sit beside cases that are cut at a decision.
+ *
+ * **Only a decoder that can watch the run as it streams can stop it.** The built-in
+ * `claude-stream-json` can (it is line-based; see `transcripts/registry.ts`). A custom decoder is a
+ * function of the WHOLE stdout and has no streaming form, so a case whose effective list is
+ * non-empty is refused at parse when `target.transcript` names a module. This was chosen over
+ * defining a public streaming contract for custom decoders: the alternative, accepting the key and
+ * never stopping, would grade every case as a finished run while the author believed it was cut.
+ *
+ * Spread into the case only when the effective list is non-empty and the target is `command`, so a
+ * suite without the key parses to exactly the shape it did before.
+ */
+function resolveCaseStopWhen(
+  rawCase: { id: string; stop_when?: z.infer<typeof RawStopWhenEntrySchema>[] },
+  defaultStopWhen: StopWhenEntry[] | undefined,
+  target: EvalTarget,
+  suffix: string
+): { stopWhen?: StopWhenEntry[] } {
+  if (target.type !== 'command') return {};
+  const effective =
+    rawCase.stop_when !== undefined
+      ? parseStopWhen(rawCase.stop_when, `case "${rawCase.id}" stop_when`, suffix)
+      : (defaultStopWhen ?? []);
+  if (effective.length === 0) return {};
+  if (!transcriptDecoderCanStop(target.transcript)) {
+    throw new Error(
+      `Invalid eval suite${suffix}: case "${rawCase.id}" has a \`stop_when\`, but its target's ` +
+        `transcript decoder "${target.transcript}" cannot watch a run as it streams, so it could ` +
+        'never stop one. `stop_when` needs a built-in decoder that supports it ' +
+        `(${stoppableTranscriptDecoderNames().join(', ')}); a custom decoder module reads the whole ` +
+        'output after the run ends.'
+    );
+  }
+  return { stopWhen: effective };
+}
+
+/**
+ * BATCH-69 — validate and normalise a `stop_when` list (a case's or `defaults`').
+ *
+ * - Operators follow `tool_call_json_path`: at most one of `equals` / `contains` / `matches`, a
+ *   `matches` that compiles, and `present: false` with none of them. Any operator, and `present`,
+ *   needs a `path`; without one the entry stops on any call to a matching tool.
+ * - **`all_calls` and `none` are refused.** They quantify over every call of a finished run; a stop
+ *   is decided on one call as it streams by, before the run has more calls to quantify over.
+ * - Flags are kept only when they depart from their default, as `tool_call_json_path` keeps them.
+ *
+ * Arguments are matched against the LIVE call input from the stream, not the recorded copy, so a
+ * `path` entry needs neither `evalToolCallArgs` nor a large `toolResultCaptureMaxBytes`: neither
+ * can make it silently never match. See `stopWhenObserver.ts`.
+ */
+function parseStopWhen(
+  entries: z.infer<typeof RawStopWhenEntrySchema>[],
+  where: string,
+  suffix: string
+): StopWhenEntry[] {
+  return entries.map((entry, index): StopWhenEntry => {
+    const label = `${where} entry ${index + 1} (tool "${entry.tool}")`;
+    const refuse = (why: string): never => {
+      throw new Error(`Invalid eval suite${suffix}: ${label} ${why}`);
+    };
+    if (entry.all_calls !== undefined || entry.none !== undefined) {
+      refuse(
+        `sets ${entry.all_calls !== undefined ? 'all_calls' : 'none'}, which a stop cannot use: ` +
+          'a run is stopped on ONE call as it arrives, so there are no other calls to quantify ' +
+          'over. Grade every call with `tool_call_json_path` instead.'
+      );
+    }
+    const operators = (['equals', 'contains', 'matches'] as const).filter(
+      (key) => entry[key] !== undefined
+    );
+    if (operators.length > 1) {
+      refuse('must set at most one of "equals", "contains" or "matches".');
+    }
+    if (entry.present === true) {
+      refuse('sets present: true, which is the default; leave it out, or use present: false.');
+    }
+    if (entry.present === false && operators.length > 0) {
+      refuse('sets present: false, which cannot be combined with "equals", "contains" or "matches".');
+    }
+    if (entry.path === undefined && (operators.length > 0 || entry.present !== undefined)) {
+      refuse(
+        `sets ${operators[0] ?? 'present'} without a \`path\` to read it from. Add a path, or ` +
+          'leave the entry as `{ tool: ... }` to stop on any call to that tool.'
+      );
+    }
+    const stop: StopWhenEntry = { tool: entry.tool };
+    if (entry.path !== undefined) stop.path = entry.path;
+    if (entry.equals !== undefined) stop.equals = entry.equals;
+    if (entry.contains !== undefined) stop.contains = entry.contains;
+    if (entry.matches !== undefined) {
+      try {
+        stop.matches = new RegExp(entry.matches);
+      } catch (error) {
+        refuse(
+          `has an invalid matches pattern ${JSON.stringify(entry.matches)}: ` +
+            (error instanceof Error ? error.message : String(error))
+        );
+      }
+    }
+    if (entry.present === false) stop.present = false;
+    if (entry.required === true) stop.required = true;
+    return stop;
+  });
 }
 
 /**

@@ -51,6 +51,7 @@ export type {
   JudgeOutcome,
   JudgeVerdict,
   RunConversationFn,
+  StopWhenEntry,
   ToolCallJsonPathCheck,
   ToolTrajectoryCheck,
   TurnRunOutcome,

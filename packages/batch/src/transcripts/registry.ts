@@ -22,6 +22,23 @@ export function builtInTranscriptDecoderNames(): string[] {
 }
 
 /**
+ * BATCH-69 — the built-in decoders that can watch a run as it streams, and so can end it at a
+ * `stop_when` call. Only a built-in is listed: a custom decoder module is a function of the whole
+ * stdout with no streaming form, and the suite parser refuses `stop_when` for it.
+ */
+const STOPPABLE_DECODERS: ReadonlySet<string> = new Set([CLAUDE_STREAM_JSON]);
+
+/** BATCH-69 — the names of the decoders that support `stop_when`, for error messages. */
+export function stoppableTranscriptDecoderNames(): string[] {
+  return [...STOPPABLE_DECODERS];
+}
+
+/** BATCH-69 — whether the decoder `spec` names can stop a run at a `stop_when` call. */
+export function transcriptDecoderCanStop(spec: string): boolean {
+  return STOPPABLE_DECODERS.has(spec);
+}
+
+/**
  * Whether `spec` names a decoder MODULE rather than a built-in: a relative or absolute path (the
  * same test the reporter loader applies to a module string), or a file with a JavaScript extension.
  */
