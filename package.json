@@ -53,14 +53,14 @@
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-prettier": "^5.5.7",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.14.0",
+    "globals": "^17.15.0",
     "jiti": "^2.7.0",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.2",
     "semver": "^7.8.6",
     "strip-ansi": "^7.2.0",
     "typedoc": "^0.28.20",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vite": "^8.4.0",
+    "vite": "^8.4.1",
     "vitest": "^5.1.2"
   }
 }
