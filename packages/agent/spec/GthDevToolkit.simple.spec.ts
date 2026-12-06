@@ -75,7 +75,8 @@ describe('GthDevToolkit - Basic Tests', () => {
       toolkit = new GthDevToolkit(commands);
       expect(toolkit).toBeDefined();
       expect(toolkit.tools).toBeDefined();
-      expect(toolkit.tools.length).toBe(4); // All four tools
+      // All four command tools, plus EXT-217's two background follow-up tools.
+      expect(toolkit.tools.length).toBe(6);
     });
 
     it('should initialize only available tools', () => {
@@ -83,8 +84,11 @@ describe('GthDevToolkit - Basic Tests', () => {
         run_tests: 'npm test',
       };
       toolkit = new GthDevToolkit(commands);
-      expect(toolkit.tools.length).toBe(1);
-      expect(toolkit.tools[0].name).toBe('run_tests');
+      expect(toolkit.tools.map((t) => t.name)).toEqual([
+        'run_tests',
+        'read_background_output',
+        'stop_background_command',
+      ]);
     });
 
     it('should have all expected tools when all commands provided', () => {
@@ -112,7 +116,7 @@ describe('GthDevToolkit - Basic Tests', () => {
       };
       toolkit = new GthDevToolkit(commands);
       const filtered = toolkit.getFilteredTools(['execute']);
-      expect(filtered.length).toBe(2);
+      expect(filtered.length).toBe(4);
       expect(filtered.every((tool) => (tool as any).gthDevType === 'execute')).toBe(true);
     });
   });
@@ -290,7 +294,7 @@ describe('GthDevToolkit - Basic Tests', () => {
         };
         childProcessMock.spawn.mockReturnValueOnce(mockChild as any);
 
-        const timeoutToolkit = new GthDevToolkit({ shell: { enabled: true, timeout: 50 } });
+        const timeoutToolkit = new GthDevToolkit({ shell: { enabled: true, detachAfter: 50 } });
         const resultPromise = (
           timeoutToolkit as unknown as {
             executeCommand(_c: string, _n: string): Promise<string>;
@@ -306,10 +310,11 @@ describe('GthDevToolkit - Basic Tests', () => {
         const error = (await captured) as InstanceType<typeof ShellCommandFailedError>;
         expect(error).toBeInstanceOf(ShellCommandFailedError);
         expect(error.exitCode).toBeNull();
-        // EXT-125: the kill names its budget in ms. Whether it reads DIFFERENTLY from a non-zero
-        // exit is asserted in GthDevToolkit.timeoutBudget.ext125.spec.ts, which is where the
-        // not-contains legs live; this one only pins that the timeout path still rejects.
-        expect(error.output).toContain('50ms time budget');
+        // EXT-217: outside a runner nothing can run in the background, so the detach time is the
+        // kill time and the kill names it. Whether it reads DIFFERENTLY from a non-zero exit is
+        // asserted in GthDevToolkit.background.ext217.spec.ts, where the not-contains legs live;
+        // this one only pins that the kill path still rejects.
+        expect(error.output).toContain('was killed by gaunt-sloth after 50ms');
       } finally {
         vi.useRealTimers();
       }

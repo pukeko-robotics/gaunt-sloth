@@ -37,6 +37,7 @@ const TOOL_KINDS: Readonly<Record<string, ToolKind>> = {
   list_directory: 'read',
   list_directory_with_sizes: 'read',
   move_file: 'move',
+  read_background_output: 'read',
   read_file: 'read',
   read_multiple_files: 'read',
   run_build: 'execute',
@@ -45,6 +46,7 @@ const TOOL_KINDS: Readonly<Record<string, ToolKind>> = {
   run_single_test: 'execute',
   run_tests: 'execute',
   search_files: 'search',
+  stop_background_command: 'execute',
   write_file: 'edit',
 };
 

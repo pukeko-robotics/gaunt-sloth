@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Box, Text, useApp, useInput } from 'ink';
 import {
   foldEvents,
@@ -13,6 +13,7 @@ import {
   type TurnViewModel,
 } from '#src/tui/viewModel.js';
 import type {
+  HarnessTurn,
   PendingApproval,
   PendingAttackBanner,
   TranscriptItem,
@@ -111,6 +112,9 @@ import { isCtrlKey, isTypedText, typedText } from '#src/tui/keyGuards.js';
  * scroll offset recompute on every render of every other tab.
  */
 const NO_DEBUG_LINES: string[] = [];
+
+/** [[EXT-217]] — the transcript title of a harness turn. */
+const HARNESS_TURN_TITLE = 'Harness notice: background command ended';
 
 /** Rows of clipping viewport in the docked debug panel (default / restored size). */
 const DEBUG_VIEWPORT_HEIGHT = 8;
@@ -554,13 +558,25 @@ export function App(props: TuiAppProps): React.ReactElement {
   };
 
   const runTurn = useCallback(
-    async (userInput: string) => {
+    async (userInput: string, harness?: HarnessTurn) => {
       // A new exchange supersedes the post-/clear banner; drop it so it doesn't sit above
       // the fresh conversation.
       setClearedBanner(false);
       // [[EXT-178]] — and it supersedes the previous turn's recap, which may still be in flight.
       recapEpochRef.current += 1;
-      push({ kind: 'user', text: userInput });
+      // [[EXT-217]] — a harness turn is shown as what it is, a notice from gaunt-sloth, never as a
+      // line the user typed: the transcript must not put a build log's words in the user's mouth
+      // any more than the runner may.
+      if (harness) {
+        push({
+          kind: 'notice',
+          title: HARNESS_TURN_TITLE,
+          lines: harness.lines,
+          tone: 'info',
+        });
+      } else {
+        push({ kind: 'user', text: userInput });
+      }
       // [[TUI-C69]] §5.4 — a new user turn is a person being reached, which ENDS any negotiation
       // still standing (the runner clears its own transcript on the same event). Rounds from the
       // previous turn left on the dock would claim an argument that is over.
@@ -578,7 +594,8 @@ export function App(props: TuiAppProps): React.ReactElement {
       // Fresh args-buffer map per turn so partial `task` JSON from a prior turn never bleeds in.
       subagentBuffersRef.current = new Map();
       try {
-        for await (const event of agent.runTurn(userInput, ac.signal)) {
+        const events = harness ? harness.run(ac.signal) : agent.runTurn(userInput, ac.signal);
+        for await (const event of events) {
           // [[EXT-92]] scope (a) — an event arriving IS the wait ending. Clearing here rather than
           // waiting for a paired "done" narration is what keeps the core signal one-way and the
           // plain surface to exactly one line per wait: there is no end message to emit, so there
@@ -712,12 +729,47 @@ export function App(props: TuiAppProps): React.ReactElement {
         // approval outcome hangs off a TOOL call, and `turnText` reads `text` segments alone, so
         // nothing this node added can reach the model's history.
         props.onTurnComplete?.(userInput, turnText(vm));
+        // [[EXT-217]] — a background command that ended DURING this turn waited for it; now the
+        // turn is over, its notice starts the next one. Deferred a tick so this turn's teardown
+        // commits first.
+        setTimeout(() => pumpHarnessNoticesRef.current(), 0);
       }
     },
     // props is stable for the session; intentionally run-once-bound
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [agent]
   );
+
+  /**
+   * [[EXT-217]] — **a background command's end starts a turn of its own** once nothing else holds
+   * the session (Andrew's ruling: "run the tests in the background and tell me" has to actually
+   * tell the user without them typing first).
+   *
+   * Called on every end, after every turn, and after a `/compact` or `/resume` settles. While a
+   * turn, a compaction or a resume is in flight it does nothing: the end stays queued in the
+   * runner, and the call at the end of that work delivers it — so each end is delivered exactly
+   * once, all ends queued together going out as one turn. Read through a ref so the subscription
+   * and the timers always reach the current closure.
+   */
+  const pumpHarnessNotices = () => {
+    if (runningRef.current || compactingRef.current || resumingRef.current) return;
+    const turn = agent.takeHarnessTurn?.();
+    if (!turn) return;
+    void runTurn(`${HARNESS_TURN_TITLE}\n${turn.lines.join('\n')}`, turn);
+  };
+  const pumpHarnessNoticesRef = useRef(pumpHarnessNotices);
+  useLayoutEffect(() => {
+    pumpHarnessNoticesRef.current = pumpHarnessNotices;
+  });
+
+  useEffect(() => {
+    if (!agent.subscribeHarnessNotices) return;
+    return agent.subscribeHarnessNotices(() => {
+      // Deferred a tick: an end can be recorded from inside a tool call the runner is still
+      // unwinding, and the pump must see the turn's own state settled first.
+      setTimeout(() => pumpHarnessNoticesRef.current(), 0);
+    });
+  }, [agent]);
 
   /**
    * Leave the session: run the module's teardown, then unmount — but never wait on the teardown
@@ -927,6 +979,7 @@ export function App(props: TuiAppProps): React.ReactElement {
         push({ kind: 'notice', title, lines, tone: tone ?? 'info' });
       } finally {
         compactingRef.current = false;
+        setTimeout(() => pumpHarnessNoticesRef.current(), 0);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1078,6 +1131,7 @@ export function App(props: TuiAppProps): React.ReactElement {
         commit(resumeFailedNotice(err instanceof Error ? err.message : String(err)));
       } finally {
         resumingRef.current = false;
+        setTimeout(() => pumpHarnessNoticesRef.current(), 0);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps

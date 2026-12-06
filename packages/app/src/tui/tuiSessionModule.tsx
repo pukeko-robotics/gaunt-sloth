@@ -52,6 +52,7 @@ import {
 import type { TuiAgent, TuiDebugCapture } from '#src/tui/types.js';
 import { createApprovalBridge, createAttackHaltBridge } from '#src/tui/approvalBridges.js';
 import type { LiveNegotiationRound } from '@gaunt-sloth/core/core/shell/negotiation.js';
+import { describeBackgroundEnd } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 import {
   collectMcpOverview,
   renderHistory,
@@ -695,6 +696,11 @@ async function runTuiSession(
     // neither draws nor sleeps, which is what keeps the 800 ms off every headless run.
     runner.setNegotiationDisplay(negotiationBridge);
 
+    // [[EXT-217]] — this surface can deliver a background command's end (the App starts a turn
+    // from it), so long commands detach here and `background: true` works. Interactive, so no
+    // unattended lifetime: the user is present, sees what runs, and quitting kills it all.
+    runner.setBackgroundCommandMode?.('interactive');
+
     // Attach the debug sink to the live agent (opt-in; the agent's wrapModelCall middleware
     // reads it lazily, so this only enables capture for the TUI's /debug panel — the AG-UI
     // contract is untouched). The lean agent extends GthAbstractAgent and installs the capture
@@ -778,6 +784,27 @@ async function runTuiSession(
         yield* mergeToolOutputIntoEvents(
           runner.processMessagesWithEvents([new HumanMessage(userInput)], signal)
         );
+      },
+      // [[EXT-217]] — background-command ends. The App starts a turn from each delivery once
+      // nothing else holds the session; the turn's input is the runner's labelled harness notice,
+      // never a HumanMessage built from user text, so the rater never sees it as the user's words.
+      // Optional-called, like `setBackgroundCommandMode` above: a spec's runner stand-in that
+      // predates background commands has none to report.
+      subscribeHarnessNotices(listener) {
+        return runner.getBackgroundCommands?.().onEnd(listener) ?? (() => {});
+      },
+      takeHarnessTurn() {
+        const notice = runner.takeHarnessNotice?.() ?? null;
+        if (!notice) return null;
+        return {
+          lines: notice.ends.map(describeBackgroundEnd),
+          async *run(signal) {
+            turnStartedAt = Date.now();
+            yield* mergeToolOutputIntoEvents(
+              runner.processMessagesWithEvents([notice.message], signal)
+            );
+          },
+        };
       },
       // [[EXT-159]] — why the turn that just ended ended. The App reads this after the event
       // stream is done and commits it to the transcript, which is how a stop reaches the person

@@ -74,21 +74,21 @@ d('GthDevToolkit shell hardening (real spawn)', () => {
     const start = Date.now();
     // EXT-20: a timeout-kill now REJECTS with ShellCommandFailedError (exitCode null) so the
     // softening middleware renders ✗; the killed-after-N message is preserved on the error.
-    const error = await run('sleep 30', { shell: { enabled: true, timeout: 300 } }).catch(
+    const error = await run('sleep 30', { shell: { enabled: true, detachAfter: 300 } }).catch(
       (e) => e as InstanceType<typeof ShellCommandFailedError>
     );
     const elapsed = Date.now() - start;
     expect(error).toBeInstanceOf(ShellCommandFailedError);
     expect(error.exitCode).toBeNull();
     // EXT-125: the kill names the budget it hit, in ms.
-    expect(error.output).toContain('300ms time budget');
+    expect(error.output).toContain('killed by gaunt-sloth after 300ms');
     // Should be killed quickly (well before sleep 30 finishes).
     expect(elapsed).toBeLessThan(10_000);
   }, 15_000);
 
   it('does not hang on a command that would read stdin (stdin is closed)', async () => {
     // `cat` with no args reads stdin; with stdin=ignore it gets EOF and exits.
-    const result = await run('cat', { shell: { enabled: true, timeout: 5000 } });
+    const result = await run('cat', { shell: { enabled: true, detachAfter: 5000 } });
     expect(result).toContain('completed successfully');
   }, 10_000);
 
@@ -117,7 +117,7 @@ d('GthDevToolkit shell hardening (real spawn)', () => {
 
   // EXT-126: scrubbing is opt-in. Fixture values only — never a real key.
   const PROBE = 'printf "SECRET=[%s]|TOKEN=[%s]" "$EXT126_FIXTURE_SECRET" "$EXT126_FIXTURE_TOKEN"';
-  const shellOn = { shell: { enabled: true, timeout: 5000 } };
+  const shellOn = { shell: { enabled: true, detachAfter: 5000 } };
 
   it('scrubbing off (default): a credential reaches the child env', async () => {
     process.env.EXT126_FIXTURE_SECRET = 'fixture-secret-EXT126';
@@ -172,7 +172,7 @@ d('GthDevToolkit shell hardening (real spawn)', () => {
 
   it('preserves generic env (PATH) for the child', async () => {
     const result = await run('test -n "$PATH" && echo HAVE_PATH', {
-      shell: { enabled: true, timeout: 5000 },
+      shell: { enabled: true, detachAfter: 5000 },
     });
     expect(result).toContain('HAVE_PATH');
   }, 10_000);
@@ -220,11 +220,11 @@ d('GthDevToolkit shell hardening (real spawn)', () => {
     // Prints, flushes, then hangs. The kill must not discard the marker: that output is usually
     // the only evidence of how far a long command actually got.
     const error = await run('echo pre-kill-marker; sleep 30', {
-      shell: { enabled: true, timeout: 500 },
+      shell: { enabled: true, detachAfter: 500 },
     }).catch((e) => e as InstanceType<typeof ShellCommandFailedError>);
     expect(error).toBeInstanceOf(ShellCommandFailedError);
     expect(error.output).toContain('pre-kill-marker');
-    expect(error.output).toContain('500ms time budget');
+    expect(error.output).toContain('killed by gaunt-sloth after 500ms');
   }, 15_000);
 
   it('EXT-125: a per-call budget is honoured end to end, below the configured default', async () => {
@@ -233,21 +233,21 @@ d('GthDevToolkit shell hardening (real spawn)', () => {
     // Config would give this 30s; the CALL asks for 400ms and gets it, so the kill lands early.
     const error = await runWithBudget(
       'sleep 30',
-      { shell: { enabled: true, timeout: 30_000 } },
+      { shell: { enabled: true, detachAfter: 30_000 } },
       400
     ).catch((e) => e as InstanceType<typeof ShellCommandFailedError>);
     expect(error).toBeInstanceOf(ShellCommandFailedError);
-    expect(error.output).toContain('400ms time budget');
+    expect(error.output).toContain('the 400ms timeoutMs set on this call ran out');
     expect(Date.now() - start).toBeLessThan(10_000);
   }, 20_000);
 
-  it('EXT-125: a budget above the ceiling never reaches a process', async () => {
+  it('EXT-217: where nothing can run in the background, a timeoutMs past the detach time never reaches a process', async () => {
     // `sleep 30` would take 30s if it ran at all; the refusal returns immediately and the elapsed
     // time is the evidence that nothing was spawned, independently of the message.
     const start = Date.now();
     const result = await runWithBudget(
       'sleep 30',
-      { shell: { enabled: true, maxTimeout: 1_000, timeout: 1_000 } },
+      { shell: { enabled: true, detachAfter: 1_000 } },
       60_000
     );
     expect(result).toContain('No command was executed');

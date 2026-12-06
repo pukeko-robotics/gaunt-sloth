@@ -44,13 +44,13 @@ d('GthDevToolkit shell hardening on Windows (real spawn)', () => {
     // EXT-20: the timeout-kill now REJECTS with ShellCommandFailedError (exitCode null); the
     // taskkill reap path must still fire (not hang) on Windows so the promise settles.
     const error = await run('ping -n 60 127.0.0.1', {
-      shell: { enabled: true, timeout: 300 },
+      shell: { enabled: true, detachAfter: 300 },
     }).catch((e) => e as InstanceType<typeof ShellCommandFailedError>);
     const elapsed = Date.now() - start;
     expect(error).toBeInstanceOf(ShellCommandFailedError);
     expect(error.exitCode).toBeNull();
     // EXT-125: the kill names the budget it hit, in ms.
-    expect(error.output).toContain('300ms time budget');
+    expect(error.output).toContain('killed by gaunt-sloth after 300ms');
     // Resolves well before the 59s command (timeout + the 3s SIGKILL grace).
     expect(elapsed).toBeLessThan(15_000);
   }, 30_000);
@@ -64,7 +64,7 @@ d('GthDevToolkit shell hardening on Windows (real spawn)', () => {
   it('does not hang on a command that reads stdin (stdin is closed → EOF)', async () => {
     // `sort` with no file arg reads stdin; with stdin=ignore it gets EOF and exits
     // rather than blocking forever (the pre-EXT-9 stdin foot-gun, re-checked on win32).
-    const result = await run('sort', { shell: { enabled: true, timeout: 10_000 } });
+    const result = await run('sort', { shell: { enabled: true, detachAfter: 10_000 } });
     expect(result).toContain('completed successfully');
   }, 20_000);
 });

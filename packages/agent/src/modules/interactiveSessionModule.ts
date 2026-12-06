@@ -82,6 +82,7 @@ import type {
 } from '@gaunt-sloth/core/core/types.js';
 import type { AutocompactStatus } from '@gaunt-sloth/core/core/compactionThreshold.js';
 import { type BaseMessage, HumanMessage } from '@langchain/core/messages';
+import { describeBackgroundEnd } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 import { createResolvers } from '#src/resolvers.js';
 import { resolveAgentFactory } from '#src/core/resolveAgentFactory.js';
 import {
@@ -430,6 +431,26 @@ export async function createInteractiveSession(
     // plain object has nothing to listen with.
     runner.setSessionGrantsListener?.(() => {
       saveConversationGrantsSafe(config, conversationId, runner.getSessionScopedGrants());
+    });
+
+    // [[EXT-217]] — background commands on the readline surface.
+    //
+    // **Chosen: the user is told the moment a background command ends, and the agent hears it with
+    // the user's next message**, as a labelled harness notice ahead of it in the same turn.
+    // **Rejected: starting a turn on its own, as the Ink TUI does.** This surface reads a whole
+    // line in cooked mode through `rl.question`; starting a turn means aborting that read, which
+    // throws away whatever the user had half-typed, and then streaming the agent's answer over the
+    // prompt line. Andrew's ruling that a notice starts a new turn is made for the TUI; here the
+    // end is still never unheard — the person sees it at once and the agent with the next message.
+    // Optional calls, like `setSessionGrantsListener` above: a spec that stubs the runner with a
+    // plain object has no background commands.
+    runner.setBackgroundCommandMode?.('interactive');
+    runner.getBackgroundCommands?.().onEnd((end, notified) => {
+      if (!notified) return;
+      displayInfo(
+        `\nBackground command ended: ${describeBackgroundEnd(end)} ` +
+          'The agent will see it with your next message.'
+      );
     });
 
     const rl = createInterface({ input, output });
@@ -798,7 +819,13 @@ export async function createInteractiveSession(
       // The system prompt (backstory + guidelines + mode prompt + identity) is composed by the
       // agent and handed to its graph, so it is not injected here as a per-turn SystemMessage
       // (which yielded a second, non-first system message that Anthropic rejects).
-      const messages: BaseMessage[] = [new HumanMessage(userInput)];
+      // [[EXT-217]] — background-command ends queued since the last turn go ahead of the user's
+      // message, as the runner's labelled harness notice (never folded into the user's text).
+      const harnessNotice = runner.takeHarnessNotice?.() ?? null;
+      const messages: BaseMessage[] = [
+        ...(harnessNotice ? [harnessNotice.message] : []),
+        new HumanMessage(userInput),
+      ];
 
       // GS2-18: wire the readline (`--no-tui`) interactive path into the local history recorder
       // at its turn boundary, matching the single-shot and Ink-TUI paths. Fail-soft, and a no-op

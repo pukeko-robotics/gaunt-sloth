@@ -81,6 +81,14 @@ export interface PendingAttackBanner {
   resolve: (reply: AttackHaltReply) => void;
 }
 
+/** [[EXT-217]] — a harness turn: background-command ends delivered to the agent. */
+export interface HarnessTurn {
+  /** One transcript line per ended command. */
+  lines: string[];
+  /** Run the turn, yielding typed events; aborts when `signal` fires (Esc). */
+  run(signal: AbortSignal): AsyncGenerator<AgentStreamEvent>;
+}
+
 /**
  * The minimal agent surface the Ink `<App>` drives. Decoupling the component from
  * `GthAgentRunner` keeps the UI unit-testable with a scripted fake (a generator that
@@ -121,6 +129,20 @@ export interface TuiAgent {
    * It never continues the run — see `GthAgentRunner.requestRunRecap`, which this delegates to.
    */
   requestRunRecap?(reason: GthTerminationReason | null): Promise<GthRunRecap | null>;
+  /**
+   * [[EXT-217]] — subscribe to background-command ends; the listener runs once per end. Returns
+   * the unsubscribe. Optional so the fixture agent (no runner, no background commands) may omit it.
+   */
+  subscribeHarnessNotices?(listener: () => void): () => void;
+  /**
+   * [[EXT-217]] — take every queued background-command end as one harness turn, or `null` when
+   * none is queued. `lines` are what the transcript shows for it, one per ended command; `run`
+   * drives the turn exactly as {@link runTurn} drives a user's.
+   *
+   * A separate method rather than a second meaning for `runTurn`'s string, because the notice is not
+   * the user's words and must not reach the runner (or the rater) as if it were.
+   */
+  takeHarnessTurn?(): HarnessTurn | null;
   /**
    * The user asked for this conversation to be forgotten: `/clear`, which by itself only empties
    * the on-screen transcript. The agent drops everything that is state of the conversation being

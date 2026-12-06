@@ -53,6 +53,9 @@ vi.mock('#src/tools/gthStatusUpdateTool.js', () => ({
   get: () => ({ name: 'gth_status_update', invoke: vi.fn() }),
 }));
 
+/** EXT-217 — the dev toolkit's background follow-up tools, emitted beside the `run_*` tools. */
+const DEV_FOLLOW_UP_TOOLS = new Set(['read_background_output', 'stop_background_command']);
+
 describe('Custom Tools Configuration', () => {
   let getDefaultTools: typeof import('#src/builtInToolsConfig.js').getDefaultTools;
 
@@ -158,7 +161,10 @@ describe('Custom Tools Configuration', () => {
       // EXT-12: `code` mode now emits the gated `run_shell_command` dev tool by default, so
       // exclude `run_*` dev tools too (this test asserts no CUSTOM tools are produced).
       const customTools = tools.filter(
-        (t) => !t.name?.startsWith('gth_') && !t.name?.startsWith('run_')
+        (t) =>
+          !t.name?.startsWith('gth_') &&
+          !t.name?.startsWith('run_') &&
+          !DEV_FOLLOW_UP_TOOLS.has(t.name)
       );
       expect(customTools.length).toBe(0);
     });
@@ -168,7 +174,10 @@ describe('Custom Tools Configuration', () => {
 
       const tools = await getDefaultTools(config, 'code');
       const customTools = tools.filter(
-        (t) => !t.name?.startsWith('gth_') && !t.name?.startsWith('run_')
+        (t) =>
+          !t.name?.startsWith('gth_') &&
+          !t.name?.startsWith('run_') &&
+          !DEV_FOLLOW_UP_TOOLS.has(t.name)
       );
       expect(customTools.length).toBe(0);
     });
