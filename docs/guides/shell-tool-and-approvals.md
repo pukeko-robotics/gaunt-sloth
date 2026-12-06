@@ -503,8 +503,8 @@ Ending the session, or `/clear`, kills every background command with its process
 `gth exec` run, the run stays open until every background command has ended. A command started
 there without `timeoutMs` is killed at `unattendedTimeout` (default 600000 ms, ten minutes), so a
 forgotten dev server cannot hold the run forever. ACP, AG-UI, `review` and `pr` cannot deliver a
-notice, so nothing runs in the background there: `background: true` is refused, and a command still
-running at `detachAfter` is killed. See [Tools configuration](../configuration/tools.md#general-purpose-shell-tool-run_shell_command)
+notice, so nothing runs in the background there: `background: true` and a `timeoutMs` above
+`detachAfter` are refused, and a command still running at `detachAfter` is killed. See [Tools configuration](../configuration/tools.md#general-purpose-shell-tool-run_shell_command)
 for the full table.
 
 Similarly, the agent can pass an optional `cwd` argument to `run_shell_command` to execute a command

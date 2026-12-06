@@ -364,7 +364,7 @@ command, with its process tree.
 | `gth code` (TUI) | starts a new turn for the agent if it has stopped |
 | readline chat | is shown at once; the agent sees it with your next message |
 | `gth exec` and other one-shot runs | the run stays open until every background command ends, and each end gives the agent a turn |
-| ACP, AG-UI, `review` / `pr`, multi-turn eval | nothing runs in the background: `background: true` is refused, and a command is killed at `detachAfter` |
+| ACP, AG-UI, `review` / `pr`, multi-turn eval | nothing runs in the background: `background: true` and a `timeoutMs` above `detachAfter` are refused, and a command is killed at `detachAfter`. Raise `detachAfter` if a command here needs longer |
 
 In an unattended run nobody is there to stop a forgotten dev server, so a command without
 `timeoutMs` is killed at `unattendedTimeout`. The kill notice names that setting. An explicit

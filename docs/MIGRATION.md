@@ -891,7 +891,8 @@ After:
 ```
 
 ACP, AG-UI, `review` and `pr` cannot tell the agent when a background command ends, so nothing
-runs in the background there and a command still running at `detachAfter` is killed. See
+runs in the background there: a command still running at `detachAfter` is killed, and a
+`timeoutMs` above `detachAfter` is refused. If a command there needs longer, raise `detachAfter`. See
 [Tools configuration](configuration/tools.md#general-purpose-shell-tool-run_shell_command) for the
 full behaviour.
 
