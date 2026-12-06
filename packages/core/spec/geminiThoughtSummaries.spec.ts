@@ -229,10 +229,29 @@ describe('withholding thought summaries on a surface that cannot route them (CFG
     ).toEqual({ includeThoughts: false, thinkingLevel: 'MEDIUM' });
   });
 
+  /**
+   * Withholding the summary never puts back thinking the user turned off. The one exception is the
+   * library's, not ours: on AI Studio, Google serves `gemini-2.5-flash` from a Gemini 3 model, and
+   * from 0.2.18 `@langchain/google` drops a zero budget for that model there, because the model
+   * behind it cannot switch thinking off. So the AI Studio 2.5-flash case asserts the budget is
+   * absent, and the same budget on Vertex (GCP) still reaches the wire as 0.
+   */
   it('does not switch thinking back on when the user turned it off', async () => {
-    expect(
-      thinkingConfigOf(await acpModel({ model: 'gemini-2.5-flash', thinkingBudget: 0 }))
-    ).toEqual({ includeThoughts: false, thinkingBudget: 0 });
+    const aiStudioFlash = thinkingConfigOf(
+      await acpModel({ model: 'gemini-2.5-flash', thinkingBudget: 0 })
+    );
+    expect(aiStudioFlash).toEqual({ includeThoughts: false });
+    expect(aiStudioFlash).not.toHaveProperty('thinkingBudget');
+    const { processJsonConfig } = await import('#src/providers/vertexai.js');
+    const { disableGeminiThoughtSummaries } = await import('#src/providers/geminiThinking.js');
+    const vertexFlash = disableGeminiThoughtSummaries(
+      await processJsonConfig({
+        type: 'vertexai',
+        model: 'gemini-2.5-flash',
+        thinkingBudget: 0,
+      } as never)
+    );
+    expect(thinkingConfigOf(vertexFlash)).toEqual({ includeThoughts: false, thinkingBudget: 0 });
     expect(
       thinkingConfigOf(await acpModel({ model: 'gemini-3.6-flash', thinkingLevel: 'minimal' }))
     ).toEqual({ includeThoughts: false, thinkingLevel: 'MINIMAL' });
