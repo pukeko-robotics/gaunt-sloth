@@ -36,7 +36,7 @@
   "dependencies": {
     "@gaunt-sloth/core": "workspace:*",
     "@langchain/core": "^1.5.2",
-    "@langchain/langgraph": "^1.7.7",
+    "@langchain/langgraph": "^1.7.5",
     "langchain": "^1.6.10",
     "zod": "^4.6.7"
   },
