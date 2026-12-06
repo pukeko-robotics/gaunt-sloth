@@ -1,1 +1,5 @@
 # v2.4.4
+
+## Potentially Breaking Changes
+
+- **A long shell command now moves to the background instead of being killed.** When a `run_shell_command` or `run_*` command is still running after two minutes, the agent gets its turn back with a handle, the command keeps running, and the agent is told when it ends. It can read the output so far with `read_background_output` and end it with `stop_background_command`. It can also start a dev server or watcher in the background at once, and its `timeoutMs` no longer has a ceiling. In `gth code` an end that arrives after the agent has stopped starts a new turn. `gth exec` stays open until its background commands end, and kills one started without `timeoutMs` after ten minutes. Ending the session or `/clear` kills them all. **What you have to do:** in `builtInTools.run_shell_command`, rename `timeout` to `detachAfter`, which is how long one command may hold the session, and remove `maxTimeout`. Either old key now fails validation and names its replacement. See [Tools configuration](https://github.com/pukeko-robotics/gaunt-sloth/blob/v2.4.4/docs/configuration/tools.md#general-purpose-shell-tool-run_shell_command).

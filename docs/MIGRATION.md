@@ -69,6 +69,8 @@ way to tell whether they are safe or looking in the wrong place.
   it, so it still has to go.
 - **2.0 pre-GA** — the shape existed only in a 2.0 alpha or beta. A 1.x config cannot contain
   it, so skip the row. These rows are here because alpha and beta upgraders read this page too.
+- **2.x** — the shape worked in a released 2.x version. A 1.x config cannot contain it either,
+  but an upgrade within 2.x can meet it.
 
 ### HARD (gth aborts, or scripts break)
 
@@ -79,6 +81,7 @@ way to tell whether they are safe or looking in the wrong place.
 | Command configs must nest under `commands.*` | **1.x (inert)** | A top-level command key (e.g. `pr`) is a validation abort: `Top-level command config "pr" is no longer supported in 2.0. Move it under "commands.pr".` 1.x already read command settings only from `commands.*`, so a top-level block sat in the file doing nothing | Move it under `commands.<cmd>` — and check what it says, since 1.x was not applying it |
 | Per-command `devTools` folded into `builtInTools` | **1.x** | `commands.<cmd>.devTools` is a validation abort: `Config property "devTools" in commands.code is no longer supported in 2.0. Configure tools under "builtInTools" instead.` | Move the dev/shell tools into the `builtInTools` registry (see section G) |
 | Approval knobs moved off `run_shell_command` | **2.0 pre-GA** | `yolo` / `judge` / `allowlist` / `persistAllowlist` on that entry are a validation abort: `Config property "yolo" in builtInTools.run_shell_command is no longer supported in 2.0. Use "approvals": "bypass" instead.` 1.x shipped no `run_shell_command` tool and none of these keys | Move them into the top-level `approvals` setting (see section I) |
+| Shell `timeout` / `maxTimeout` replaced by `detachAfter` | **2.x** | Either key on `builtInTools.run_shell_command` is a validation abort: `Config property "timeout" in builtInTools.run_shell_command has been removed: a long command now moves to the background instead of being killed.` followed by its replacement | Rename `timeout` to `detachAfter`; remove `maxTimeout` (see section O) |
 | Approvals became one ladder of five modes | **2.0 pre-GA** | `approvals.strictness` / `.escalate` / `.allowlist` / `.persistAllowlist`, an object-form `rater`, and the `mode` value `ask` are all validation aborts, each naming what to use instead. 1.x had no `approvals` block and no approval gate | Pick a mode: `manual` · `write` · `assisted` · `auto` · `bypass` (see section I) |
 | `projectGuidelines` / `projectReviewInstructions` folded into `prompts` | **1.x** | Either key is a validation abort: `Config property "projectGuidelines" was renamed in 2.0. Use "prompts.guidelines" instead.` | `prompts.guidelines` / `prompts.review` (see section H) |
 | Deprecated `*Provider*` config keys | **1.x** | `contentProvider` / `requirementsProvider` (and the `*ProviderConfig` variants) are rejected: `Config property "contentProvider" was renamed in 2.0. Use "contentSource" instead.` | Rename to `contentSource` / `requirementSource` (and `*SourceConfig`) |
@@ -363,7 +366,7 @@ is now a hard validation error:
 `builtInTools` now accepts an **object** (keyed by tool name) in addition to the string array. The
 object's values enable (`true`), force-disable (`false`), or configure (an object) each tool. The
 `run_*` dev-command tools take `{ "command": "…" }`; the shell tool takes its execution knobs
-(`enabled` / `timeout` / `maxOutputBytes`). Approval settings — including the top-level
+(`enabled` / `detachAfter` / `unattendedTimeout` / `maxOutputBytes`). Approval settings — including the top-level
 `shellYolo` a 2.0 prerelease had — moved to the top-level `approvals` block instead (section I).
 
 Before:
@@ -394,7 +397,7 @@ After:
         "gth_checklist": true,
         "run_tests": { "command": "npm test" },
         "run_lint": { "command": "npm run lint-n-fix" },
-        "run_shell_command": { "enabled": true, "timeout": 300000 }
+        "run_shell_command": { "enabled": true, "detachAfter": 300000 }
       }
     }
   },
@@ -502,7 +505,7 @@ Every `Old` spelling here is a 2.0 alpha/beta key. None of them existed in 1.x.
 | `approvals.rater.strictness` | gone — choose a mode instead |
 | `approvals.rater.escalate` | gone — both `assisted` and `auto` escalate everything not rated safe |
 | `approvals.allowlist` / `approvals.persistAllowlist` | `approvals.allow` / gone (as above) |
-| `run_shell_command` keeps | `enabled`, `timeout`, `maxOutputBytes` |
+| `run_shell_command` keeps | `enabled`, `detachAfter`, `unattendedTimeout`, `maxOutputBytes` |
 
 The rater's scale changed with it: `safe` / `caution` / `danger` / `critical` became **four
 outcomes** — `safe`, `destructive`, `catastrophic` and `attack`.
@@ -862,6 +865,36 @@ Only that silent case changes. A value truncating to something unusable failed b
 now, and a wholly non-numeric `--port abc` was already refused — it reached `listen` as `NaN` and
 came back as `options.port should be >= 0 and < 65536. Received type number (NaN)`.
 
+## O. Shell `timeout` and `maxTimeout` replaced by `detachAfter` (HARD)
+
+**2.x.** A shell command that runs long is no longer killed at a time limit. Once it has held the
+session for `detachAfter` milliseconds, it moves to the background and the agent gets its turn
+back. The agent is told when the command ends. It chooses its own kill time with the per-call
+`timeoutMs` argument, which has no ceiling. So neither old key means anything now, and either one
+on `builtInTools.run_shell_command` is a validation abort that names its replacement:
+
+| Old key | What to do |
+| --- | --- |
+| `timeout` | Rename it to `detachAfter`: how long one command may hold the session (default `120000`). For `gth exec` and other one-shot runs, `unattendedTimeout` sets how long a command started without `timeoutMs` may live (default `600000`). |
+| `maxTimeout` | Remove it. Nothing caps `timeoutMs` any more. |
+
+Before:
+
+```json
+{ "builtInTools": { "run_shell_command": { "timeout": 300000, "maxTimeout": 900000 } } }
+```
+
+After:
+
+```json
+{ "builtInTools": { "run_shell_command": { "detachAfter": 300000 } } }
+```
+
+ACP, AG-UI, `review` and `pr` cannot tell the agent when a background command ends, so nothing
+runs in the background there and a command still running at `detachAfter` is killed. See
+[Tools configuration](configuration/tools.md#general-purpose-shell-tool-run_shell_command) for the
+full behaviour.
+
 ## Interactive slash commands (renames)
 
 **All of these are 2.0 pre-GA renames.** A 1.x `chat`/`code` session understood exactly one slash
@@ -926,6 +959,8 @@ config has never had.
     removed `@gaunt-sloth/agent` deep exports (J).
 15. **2.0 pre-GA** — If you split config across global + project, re-check arrays that used to
     merge (D).
-16. **Everyone** — Whichever mode you land on, approvals now gate the shell tool; read the ladder
+16. **2.x** — On `builtInTools.run_shell_command`, rename `timeout` to `detachAfter` and remove
+    `maxTimeout` (O).
+17. **Everyone** — Whichever mode you land on, approvals now gate the shell tool; read the ladder
     in section I. Then run `gth config validate` (and optionally `gth config print`) to confirm the
     result.

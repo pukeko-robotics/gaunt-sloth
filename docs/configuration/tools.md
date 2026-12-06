@@ -29,7 +29,7 @@ dev-command tools) and `customTools` (your own shell commands).
       "builtInTools": {
         "gth_checklist": true,
         "run_tests": { "command": "npm test" },
-        "run_shell_command": { "timeout": 300000 }
+        "run_shell_command": { "detachAfter": 300000 }
       }
     }
   }
@@ -43,8 +43,8 @@ gth code
 ```
 
 The agent now has `run_tests` (runs `npm test`), the general-purpose `run_shell_command` (arbitrary
-commands, each behind a human-approval prompt — **on by default in `code` mode**, tuned here with a
-longer timeout), and the `deploy_staging` custom tool. Note the explicit `"gth_checklist": true`:
+commands, each behind a human-approval prompt — **on by default in `code` mode**, tuned here to hold
+the session longer before a command moves to the background), and the `deploy_staging` custom tool. Note the explicit `"gth_checklist": true`:
 because a `builtInTools` object **replaces** the default set rather than extending it, any default
 you still want must be re-listed.
 
@@ -95,7 +95,7 @@ checklist, add web fetch, configure the test/build commands, and tune the shell:
     "gth_web_fetch": true,
     "run_tests": { "command": "npm test" },
     "run_build": { "command": "npm run build" },
-    "run_shell_command": { "timeout": 300000, "judge": { "enabled": true } }
+    "run_shell_command": { "detachAfter": 300000 }
   }
 }
 ```
@@ -323,27 +323,52 @@ default in `code` mode** (each invocation still goes through the approvals gate)
 `exec` / `ask --write` unless enabled. Its `builtInTools` entry carries **execution** settings only:
 
 - `true` / `false` — enable / force-disable (an object without `enabled` also defaults ON in `code`).
-- `timeout` — per-command wall-clock limit in **milliseconds** (default `120000`).
-- `maxTimeout` — the most the **agent** may ask for on one call, in milliseconds (default `600000`).
+- `detachAfter` — how long one command may hold the session, in **milliseconds** (default `120000`).
+  A command still running then moves to the background and the agent gets its turn back.
+- `unattendedTimeout` — in an unattended run (`gth exec` and other one-shot runs), how long a
+  command started without its own `timeoutMs` may live, in milliseconds (default `600000`).
 - `maxOutputBytes` — byte budget for the captured output returned to the model (default `100000`).
 
-**`timeout` is what a command gets; `maxTimeout` is the most it may ask for.** Every tool in this
-group — `run_shell_command` and the fixed `run_*` commands — takes an optional `timeoutMs` argument,
-so an agent that expects one particular command to run long (a full test suite, a clean build, a
-large clone) can ask for more time for that call alone instead of you raising `timeout` for every
-command in the session. A request above the ceiling is refused **without running anything**, and the
-refusal names the ceiling so the next attempt is a legal one.
+Both time keys live on the `run_shell_command` entry and govern **all five** tools:
+`run_shell_command` and the fixed `run_*` commands.
 
-Both keys live on the `run_shell_command` entry and both govern **all five** tools. Two consequences
-worth knowing:
+**A long command moves to the background; it is not killed.** When a command is still running at
+`detachAfter`, the call returns the output so far and a handle such as `bg-1`. The command keeps
+running and the agent carries on. When the command ends, gaunt-sloth tells the agent with a
+labelled harness notice that carries the command's output. The agent does not need to wait or poll.
+It has two tools for a running command:
 
-- `maxTimeout` never resolves below `timeout`, because `timeout` is already granted to every
-  command. To stop the agent extending a call at all, set `maxTimeout` equal to `timeout`. To cap
-  every command at a minute, set both to `60000` — setting `maxTimeout` alone caps nothing, since
-  the default `timeout` already allows two.
-- A command killed for outliving its budget says so, and says it differently from a command that
-  exited non-zero. The agent is told what the budget was and whether asking for more is available,
-  so it does not read a timeout as a broken command and retry it unchanged.
+- `read_background_output` returns the output since its last read.
+- `stop_background_command` ends the command and its whole process tree.
+
+**The agent decides when a command is killed.** Every tool in this group takes two optional
+arguments:
+
+- `background: true` starts the command in the background at once. Use it for a dev server or a
+  watcher.
+- `timeoutMs` kills the command that many milliseconds after it started, in the foreground or in
+  the background. It has no ceiling.
+
+A command that finishes before `detachAfter` returns exactly what it always has.
+
+A killed command says that gaunt-sloth killed it and why, and reads differently from a command that
+exited non-zero. That way the agent does not read a kill as a broken command and retry it unchanged.
+
+**Nothing outlives the session.** Ending the session or running `/clear` kills every background
+command, with its process tree.
+
+**Where it applies:**
+
+| Surface | A background command's end |
+|---|---|
+| `gth code` (TUI) | starts a new turn for the agent if it has stopped |
+| readline chat | is shown at once; the agent sees it with your next message |
+| `gth exec` and other one-shot runs | the run stays open until every background command ends, and each end gives the agent a turn |
+| ACP, AG-UI, `review` / `pr`, multi-turn eval | nothing runs in the background: `background: true` is refused, and a command is killed at `detachAfter` |
+
+In an unattended run nobody is there to stop a forgotten dev server, so a command without
+`timeoutMs` is killed at `unattendedTimeout`. The kill notice names that setting. An explicit
+`timeoutMs` always wins, even past `unattendedTimeout`.
 
 **Working directory (`cwd`).** `run_shell_command` takes an optional `cwd` argument so the agent
 can run commands in a specific subdirectory (such as a workspace package) without composing
@@ -372,8 +397,8 @@ credentials, and [`commandEnv`](#a-spawned-commands-environment-commandenv) turn
       "builtInTools": {
         "gth_checklist": true,
         "run_shell_command": {
-          "timeout": 300000,
-          "maxTimeout": 900000,
+          "detachAfter": 300000,
+          "unattendedTimeout": 900000,
           "maxOutputBytes": 200000
         }
       }

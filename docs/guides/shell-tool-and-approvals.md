@@ -470,7 +470,7 @@ this in `.gsloth.config.json` at your project root:
         "gth_checklist": true,
         "gth_grep": true,
         "run_tests": { "command": "npm test" },
-        "run_shell_command": { "timeout": 300000 }
+        "run_shell_command": { "detachAfter": 300000 }
       }
     }
   }
@@ -479,14 +479,33 @@ this in `.gsloth.config.json` at your project root:
 
 Now `run_tests` runs `npm test` on demand, while any *other* command the agent composes (a `git`
 commit, `npm install`, a one-off script) is an ordinary shell command and gets whatever the mode in
-force does with one — the auto-rater at `assisted` and `auto`. The `timeout` bump gives a slow
-command up to 300000 ms (5 minutes) before it is killed; the default is 120000 ms.
+force does with one — the auto-rater at `assisted` and `auto`. The `detachAfter` bump lets one
+command hold the session for up to 300000 ms (5 minutes); the default is 120000 ms.
 
-You usually do not need that bump. The agent can ask for extra time on the one call that needs it,
-via a `timeoutMs` argument on any of these tools, and `maxTimeout` on the same entry is the most it
-may ask for (default 600000 ms, ten minutes). Raise `timeout` when *every* command in the project is
-slow; leave it alone and let the agent ask when one build or one test run is. A request above the
-ceiling runs nothing and is told the ceiling, so the agent's next attempt is a legal one.
+### Long commands run in the background
+
+A command still running at `detachAfter` is not killed. It moves to the background: the call
+returns the output so far and a handle such as `bg-1`, and the agent gets its turn back while the
+command keeps running. When it ends, gaunt-sloth sends the agent a labelled harness notice with the
+command's output, so the agent never has to wait or poll. In the TUI, if the agent had already
+stopped, the notice starts a new turn and you see it arrive. The agent can check on a running
+command with `read_background_output` and end it with `stop_background_command`.
+
+The agent decides how long a command lives. Each of these tools takes `background: true`, which
+starts a command in the background at once (a dev server, a watcher), and `timeoutMs`, which kills
+it that many milliseconds after it started. There is no ceiling on `timeoutMs`. A kill always says
+that gaunt-sloth killed the command and why, so the agent does not mistake it for a failure.
+
+Your approval covers the whole run of a command, however long it lasts. `background` is part of the
+call, and the call is gated the same way with or without it.
+
+Ending the session, or `/clear`, kills every background command with its process tree. In a
+`gth exec` run, the run stays open until every background command has ended. A command started
+there without `timeoutMs` is killed at `unattendedTimeout` (default 600000 ms, ten minutes), so a
+forgotten dev server cannot hold the run forever. ACP, AG-UI, `review` and `pr` cannot deliver a
+notice, so nothing runs in the background there: `background: true` is refused, and a command still
+running at `detachAfter` is killed. See [Tools configuration](../configuration/tools.md#general-purpose-shell-tool-run_shell_command)
+for the full table.
 
 Similarly, the agent can pass an optional `cwd` argument to `run_shell_command` to execute a command
 in a specific subdirectory without writing compound prefixes like `cd packages/app && pnpm test`.
@@ -892,9 +911,14 @@ the rest of the setting, is in
   "run_shell_command": { "maxOutputBytes": 200000 }
 } } } }
 
-// Every command gets one minute, and the agent may not ask for more
+// Hand the agent its turn back after 30 seconds instead of two minutes
 { "commands": { "code": { "builtInTools": {
-  "run_shell_command": { "timeout": 60000, "maxTimeout": 60000 }
+  "run_shell_command": { "detachAfter": 30000 }
+} } } }
+
+// In gth exec, let a command without its own timeoutMs live for half an hour
+{ "commands": { "exec": { "builtInTools": {
+  "run_shell_command": { "unattendedTimeout": 1800000 }
 } } } }
 ```
 
