@@ -289,8 +289,8 @@ importers:
   packages/eval-reporter-junit:
     devDependencies:
       '@gaunt-sloth/batch':
-        specifier: 2.4.2
-        version: 2.4.2(8b2d3d09a666409ba9e2333cbb4d1a9c)
+        specifier: 2.5.0
+        version: 2.5.0(8b2d3d09a666409ba9e2333cbb4d1a9c)
       fast-xml-parser:
         specifier: ^5.12.1
         version: 5.12.1
@@ -298,8 +298,8 @@ importers:
   packages/eval-reporter-teamcity:
     devDependencies:
       '@gaunt-sloth/batch':
-        specifier: 2.4.2
-        version: 2.4.2(8b2d3d09a666409ba9e2333cbb4d1a9c)
+        specifier: 2.5.0
+        version: 2.5.0(8b2d3d09a666409ba9e2333cbb4d1a9c)
 
   packages/review:
     dependencies:
@@ -367,8 +367,8 @@ packages:
     peerDependencies:
       zod: ^3.25.18 || ^4.0.0
 
-  '@agentclientprotocol/sdk@2.12.1':
-    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
+  '@agentclientprotocol/sdk@2.12.0':
+    resolution: {integrity: sha512-nSkamfY4Lw9/AVBU5G5V9p82ScXhANDMBybQwcPH/9+euUtZm04/VFUMaLj4gLFEXxQEy+QP1VQiKgSRbYVIPg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -376,8 +376,8 @@ packages:
       '@modelcontextprotocol/server':
         optional: true
 
-  '@agentclientprotocol/sdk@2.9.1':
-    resolution: {integrity: sha512-8iJdxGa3SunLfzqLLb3RfQFmr4hnmWeAyeAK6MbkJiXJbrRlMRgKsVnDl/7Hu48yu/30gAlytNDzh5W77rv5SA==}
+  '@agentclientprotocol/sdk@2.12.1':
+    resolution: {integrity: sha512-STHv/LxeTJaJyZkEsz0HxMxNY3Vmqflh4IZiJcmn/1XdzVRtV8Mte5AKbyNycK4eNav8/B20ThkzVxi2E8jmEg==}
     peerDependencies:
       '@modelcontextprotocol/server': ^2.4.0
       zod: ^3.25.76 || ^4.0.0
@@ -523,16 +523,16 @@ packages:
     resolution: {integrity: sha512-IkO+/KEUvwbVpiURZg+P7zF74z5Jxe0UgJxVni+RtoHQ6IZieXaO02kmadomap/q+l6bc/jdPGGqTjhuZnuz1Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
 
-  '@gaunt-sloth/agent@2.4.2':
-    resolution: {integrity: sha512-nkgoECnpM8np//hH0kVfBIfXEsb3mG/HdzxtUKvKGZIUPBHVvVdlK931IE6aMfaQYVZQfesqp5Tm5VvBGZ6tcA==}
+  '@gaunt-sloth/agent@2.5.0':
+    resolution: {integrity: sha512-mDPVw5e1YSfinUPds45+5q+co7ubQmh8e6BydVGM3GIWLSGZOjWskI7yWo2s100zpvNFN5II/VVaOSe64Mq1GQ==}
     hasBin: true
 
-  '@gaunt-sloth/batch@2.4.2':
-    resolution: {integrity: sha512-WDCOyK07I/pvZAbEdsIJrjnDXKbw6hF6qwfZRaBnMKsrCprK6By73EUKQ9IXBSL4ua+AKonW2ens7xdrygoI2Q==}
+  '@gaunt-sloth/batch@2.5.0':
+    resolution: {integrity: sha512-dJ0BRI0U5JhgcaNUSaextApAyaQOQPm/70K6Upqv+xGZF84xO7eSzyJe8tjg+cMY4OIQtO1tKHMJMGSsyVfv+g==}
     hasBin: true
 
-  '@gaunt-sloth/core@2.4.2':
-    resolution: {integrity: sha512-tC/BFmVlUl2UFTFdFj7+zwSTjcesfREQAUoUZmrOre2t38yR7d4iN0xKIccxvtBw70VGeDsooMqFYO+NRs6+9w==}
+  '@gaunt-sloth/core@2.5.0':
+    resolution: {integrity: sha512-xfVos38g/cvJIj4MzIa65BGvoqlDEZ0gXWk0D2svLldk0+5W1clFKiSUMVLhWWzixL/DhNeKKG13rLHaHsH3/A==}
     peerDependencies:
       '@langchain/anthropic': ^1.6.6
       '@langchain/deepseek': ^1.1.26
@@ -1924,12 +1924,6 @@ packages:
     peerDependencies:
       '@langchain/core': ^1.5.2
 
-  langchain@1.6.8:
-    resolution: {integrity: sha512-sLyuJ69OI39O+8Mtw0PZbc6nN70oJKq1GuM513lJiloa2I/tFU2HDjMh870nA2Qu13Zy7kfVYjswxEFoBSwycA==}
-    engines: {node: '>=20'}
-    peerDependencies:
-      '@langchain/core': ^1.5.2
-
   langsmith@0.11.1:
     resolution: {integrity: sha512-wcJKmXnJK6sKRTDm/eJ4ZAtsdSyjaQBu2VM9Hw6UZXBFzbICldlpNOcdDFbSIGzWr/kE7deV9kAVuxcE6V5vtg==}
     peerDependencies:
@@ -2477,10 +2471,6 @@ packages:
   undici-types@8.9.0:
     resolution: {integrity: sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg==}
 
-  undici@8.13.1:
-    resolution: {integrity: sha512-Kt7EaPjh0s93lJH/PmW3d5rhkcpUa6fS3jqZ7+YGxNd9L7Xy/i827xe4C2uhhq+pJebM4tQOl5AgHmW11G5Skg==}
-    engines: {node: '>=22.19.0'}
-
   undici@8.14.1:
     resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
     engines: {node: '>=22.19.0'}
@@ -2676,13 +2666,13 @@ snapshots:
       '@protobuf-ts/protoc': 2.11.1
       zod: 4.6.7
 
-  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:
       '@modelcontextprotocol/server': 2.4.0
 
-  '@agentclientprotocol/sdk@2.9.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
+  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)':
     dependencies:
       zod: 4.6.7
     optionalDependencies:
@@ -2856,21 +2846,21 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@gaunt-sloth/agent@2.4.2(8b2d3d09a666409ba9e2333cbb4d1a9c)':
+  '@gaunt-sloth/agent@2.5.0(8b2d3d09a666409ba9e2333cbb4d1a9c)':
     dependencies:
       '@a2a-js/sdk': 1.3.0(@bufbuild/protobuf@2.16.0)(express@5.3.0)
       '@ag-ui/core': 1.0.5(zod@4.6.7)
       '@ag-ui/encoder': 1.0.5(zod@4.6.7)
-      '@agentclientprotocol/sdk': 2.9.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@gaunt-sloth/core': 2.4.2(34c5e2dc4a7d7486cba91ecf6c3c244b)
+      '@agentclientprotocol/sdk': 2.12.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
+      '@gaunt-sloth/core': 2.5.0(34c5e2dc4a7d7486cba91ecf6c3c244b)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
-      '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
-      '@langchain/mcp-adapters': 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))
+      '@langchain/langgraph': 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+      '@langchain/mcp-adapters': 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@langchain/langgraph@1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))
       '@modelcontextprotocol/client': 2.4.0
       diff: 9.0.0
       express: 5.3.0
-      langchain: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))(react@19.3.1)
-      undici: 8.13.1
+      langchain: 1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))(react@19.3.1)
+      undici: 8.14.1
       uuid: 14.0.3
       zod: 4.6.7
     transitivePeerDependencies:
@@ -2898,10 +2888,10 @@ snapshots:
       - supports-color
       - ws
 
-  '@gaunt-sloth/batch@2.4.2(8b2d3d09a666409ba9e2333cbb4d1a9c)':
+  '@gaunt-sloth/batch@2.5.0(8b2d3d09a666409ba9e2333cbb4d1a9c)':
     dependencies:
-      '@gaunt-sloth/agent': 2.4.2(8b2d3d09a666409ba9e2333cbb4d1a9c)
-      '@gaunt-sloth/core': 2.4.2(34c5e2dc4a7d7486cba91ecf6c3c244b)
+      '@gaunt-sloth/agent': 2.5.0(8b2d3d09a666409ba9e2333cbb4d1a9c)
+      '@gaunt-sloth/core': 2.5.0(34c5e2dc4a7d7486cba91ecf6c3c244b)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
       yaml: 2.9.1
       zod: 4.6.7
@@ -2930,13 +2920,13 @@ snapshots:
       - supports-color
       - ws
 
-  '@gaunt-sloth/core@2.4.2(34c5e2dc4a7d7486cba91ecf6c3c244b)':
+  '@gaunt-sloth/core@2.5.0(34c5e2dc4a7d7486cba91ecf6c3c244b)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
-      '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+      '@langchain/langgraph': 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       jiti: 2.7.0
       jsonc-parser: 3.3.1
-      langchain: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))(react@19.3.1)
+      langchain: 1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))(react@19.3.1)
       string-width: 8.3.0
       zod: 4.6.7
     optionalDependencies:
@@ -3155,14 +3145,6 @@ snapshots:
     transitivePeerDependencies:
       - react
       - react-dom
-
-  '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))':
-    dependencies:
-      '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
-      '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
-      '@modelcontextprotocol/client': 2.4.0
-      '@modelcontextprotocol/core': 2.4.0
-      zod: 4.6.7
 
   '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@langchain/langgraph@1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))':
     dependencies:
@@ -4294,22 +4276,6 @@ snapshots:
       - react-dom
       - ws
 
-  langchain@1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))(react@19.3.1):
-    dependencies:
-      '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
-      '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
-      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)))
-      langsmith: 0.11.1(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7))
-      zod: 4.6.7
-    transitivePeerDependencies:
-      - '@opentelemetry/api'
-      - '@opentelemetry/exporter-trace-otlp-proto'
-      - '@opentelemetry/sdk-trace-base'
-      - openai
-      - react
-      - react-dom
-      - ws
-
   langsmith@0.11.1(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.1)(zod@4.6.7)):
     dependencies:
       p-queue: 6.6.2
@@ -4817,8 +4783,6 @@ snapshots:
   uc.micro@2.1.0: {}
 
   undici-types@8.9.0: {}
-
-  undici@8.13.1: {}
 
   undici@8.14.1: {}
 

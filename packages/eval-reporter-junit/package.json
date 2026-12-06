@@ -44,7 +44,7 @@
     "@gaunt-sloth/batch": "*"
   },
   "devDependencies": {
-    "@gaunt-sloth/batch": "2.4.2",
+    "@gaunt-sloth/batch": "2.5.0",
     "fast-xml-parser": "^5.12.1"
   },
   "publishConfig": {
