@@ -28,7 +28,7 @@ export const PROFILE_NAME_RE = /^[A-Za-z0-9._-]+$/;
 
 /** Fallback provider/model for a scaffold seeded from neither a current config nor `--model`. */
 export const DEFAULT_SCAFFOLD_PROVIDER = 'anthropic';
-export const DEFAULT_SCAFFOLD_MODEL = 'claude-sonnet-4-5';
+export const DEFAULT_SCAFFOLD_MODEL = 'claude-sonnet-5-5';
 
 /**
  * Reject a profile name that is empty, `.`/`..`, or contains anything other than

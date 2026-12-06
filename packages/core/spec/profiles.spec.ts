@@ -77,6 +77,15 @@ describe('config profiles — create/scaffold (GS2-33)', () => {
     });
   });
 
+  it('scaffolds the current Claude Sonnet when nothing seeds the model, not a retiring one', async () => {
+    const { createNamedProfile } = await import('#src/config/profiles.js');
+    createNamedProfile('blank', {});
+    const content = fsMock.writeFileSync.mock.calls[0][1] as string;
+    expect(JSON.parse(content)).toEqual({
+      llm: { type: 'anthropic', model: 'claude-sonnet-5-5' },
+    });
+  });
+
   it('rejects an invalid profile name WITHOUT writing or creating any directory', async () => {
     const { createNamedProfile } = await import('#src/config/profiles.js');
     expect(() => createNamedProfile('../evil', { modelOverride: 'x' })).toThrow(

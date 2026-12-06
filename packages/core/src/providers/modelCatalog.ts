@@ -100,7 +100,7 @@ export interface ModelModalities {
  * detached from models.dev's raw JSON shape so a schema change there is absorbed in the parser.
  */
 export interface ModelCatalogEntry {
-  /** models.dev display name (e.g. "Claude Opus 4.5"). */
+  /** models.dev display name (e.g. "Claude Opus 5.5"). */
   name?: string;
   cost?: ModelCost;
   limit?: ModelLimit;

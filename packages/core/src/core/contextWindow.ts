@@ -313,7 +313,7 @@ export interface ContextWindowResolutionOptions {
    * class's own label would read the wrong provider's slice or none at all.
    */
   providerId?: string;
-  /** The model id as models.dev keys it — `llm.model`, e.g. `claude-sonnet-4-5`. */
+  /** The model id as models.dev keys it — `llm.model`, e.g. `claude-sonnet-5-5`. */
   modelId?: string;
   /**
    * Options threaded to {@link getProviderCatalog} (cache dir, TTL, fetch impl) for hermetic tests.
