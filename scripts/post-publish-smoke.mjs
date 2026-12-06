@@ -72,16 +72,26 @@
 // THE TWO FAILURE MODES ARE REPORTED SEPARATELY, AND SPEED IS THE POINT
 // ---------------------------------------------------------------------------------------------
 // A just-published version is not instantly installable everywhere. That is a real effect, not a
-// flake, so visibility is a bounded retry. The bound is a trade against a fixed budget: every
-// minute between a bad publish and its detection is spent from npm's unpublish window, so the
-// schedule is front-loaded and a healthy release still reports in seconds.
+// flake, so visibility is a bounded retry, and it has two layers that arrive at different times:
+// the registry METADATA that `npm view` reads, and the TARBALL that `npm install` downloads. On the
+// 2.5.0 release the metadata for all five packages showed the version at once while the
+// `gaunt-sloth` and @gaunt-sloth/core tarballs returned 404 for about eight minutes after this job
+// started, so the install failed and the run said BROKEN about a release that was fine.
 //
-// THE BOUND IS TEN MINUTES, NOT TWO, AND THAT IS DELIBERATE. A two-minute bound was measured too
-// short on two consecutive releases: both reported PARTIAL with @gaunt-sloth/core still missing,
-// and both were clean on a re-run minutes later with nothing republished. Ten minutes is 0.2% of
-// the 72-hour budget below. Weigh any proposal to shorten it against that ratio and against the
-// failure this file names further down — a release check that goes red for reasons unrelated to
-// packaging GETS MUTED, and a muted alarm has no budget at all.
+// SO THE FIRST CHECK WAITS TEN MINUTES, AND A HEALTHY RELEASE NO LONGER REPORTS IN SECONDS. That
+// is a deliberate trade. Every recent release needed this job re-run by hand before it went green,
+// which is exactly how an alarm gets muted, and this job blocks nothing, so the minutes it waits
+// cost nothing but the minutes. Ten minutes is 0.2% of the 72-hour budget below.
+//
+// AND AN INSTALL THAT 404s MEANS "NOT SERVED YET", NOT "BROKEN". The delay narrows the gap between
+// metadata and tarball; it does not close it. So an install that fails with E404 is retried on its
+// own bounded schedule, and if the tarball never serves the run reports PARTIAL and names it. Any
+// other install failure, and bins that do not run, stay BROKEN: those are about the bytes.
+//
+// THE BOUNDS ARE TIME SPENT FROM A FIXED BUDGET. Weigh any proposal to shorten them against two
+// releases where a two-minute bound reported PARTIAL with @gaunt-sloth/core missing and was clean
+// minutes later, and against the failure this file names further down: a release check that goes
+// red for reasons unrelated to packaging GETS MUTED, and a muted alarm has no budget at all.
 //
 // npm's unpublish policy (docs.npmjs.com/policies/unpublish, read 2026-09-15) allows an
 // unconditional unpublish only within 72 hours of publishing, and after that only if no other
@@ -94,6 +104,8 @@
 //                 landed, or propagation is unusually slow. Look at npmjs.com before acting.
 //   PARTIAL     — some of the locked set is there and some is not. This is the partial publish that
 //                 looks clean from inside CI; the fix is to finish the publish, not to withdraw.
+//                 It also covers a tarball the registry lists but still 404s when the install
+//                 retry runs out, named in the report.
 //   BROKEN      — the registry served it and it does not work. This is the one that costs users.
 //   DIST_TAG    — the bytes are fine but the channel tag is not where the release policy says.
 //
@@ -108,7 +120,8 @@
 // DIST_TAG: move the tag with `npm dist-tag add`. Nothing needs withdrawing.
 // PARTIAL: re-dispatch the release. It ships the same version — the post-bump only runs after a
 // successful publish, so the version on `main` has not moved — and publishing the packages that
-// are already there is what fails, not the ones that are missing.
+// are already there is what fails, not the ones that are missing. When the PARTIAL names a tarball
+// the registry lists, download it by hand first: if it serves now, re-run this job instead.
 // NOT_VISIBLE: check npmjs.com. If the version is there, this was propagation and the run can be
 // re-run; if it is not, the publish failed and the release must be re-dispatched.
 //
@@ -154,6 +167,8 @@
 // With no --version it discovers the published version from the tag at GITHUB_SHA, using
 // GITHUB_REPOSITORY and the `gh` CLI. With --version it smokes exactly that version and skips
 // discovery, which is how the deliberate-failure demonstration and the unit tests drive it.
+// The default schedule opens with the ten-minute wait, so a by-hand run against a version that is
+// long published should pass `--schedule 0` to skip it.
 
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync } from 'node:fs';
@@ -197,11 +212,18 @@ export const OUTCOME = Object.freeze({
 /** Default registry. Explicit on every npm call so an ambient .npmrc cannot redirect the check. */
 export const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
 
+/** How long the first visibility check waits after the job starts: ten minutes. */
+export const INITIAL_WAIT_S = 600;
+
 /**
- * Visibility retry schedule, in seconds BEFORE each attempt. Front-loaded on purpose: the common
- * case is that the version is already there, so the first attempt waits not at all and a healthy
- * release still reports in seconds. The tail is what the front-loading buys room for — ten minutes
- * in total, then report.
+ * Visibility retry schedule, in seconds BEFORE each attempt. The first entry is the ten-minute
+ * {@link INITIAL_WAIT_S}; the rest is a front-loaded tail of another ten minutes, then report.
+ *
+ * A healthy release therefore does not report in seconds, and that is deliberate. The metadata
+ * `npm view` reads is usually there at once, but the tarballs a user downloads have lagged it by
+ * minutes (eight on 2.5.0), so a check that ran at once passed visibility and then failed the
+ * install, and every recent release needed a manual re-run. The job blocks nothing, so waiting
+ * costs only time; a release check that is red on a good release gets muted.
  *
  * The tail is sized against the case that is NOT the common one. Measured on two consecutive
  * releases, `2.0.0-beta.13` and `2.0.0-beta.14`, a two-minute bound reported PARTIAL with
@@ -211,8 +233,37 @@ export const DEFAULT_REGISTRY = 'https://registry.npmjs.org';
  * about its tail.
  */
 export const VISIBILITY_SCHEDULE_S = Object.freeze([
-  0, 5, 10, 15, 30, 30, 30, 60, 60, 60, 60, 60, 60, 60, 60,
+  INITIAL_WAIT_S,
+  5,
+  10,
+  15,
+  30,
+  30,
+  30,
+  60,
+  60,
+  60,
+  60,
+  60,
+  60,
+  60,
+  60,
 ]);
+
+/**
+ * Install retry schedule, in seconds BEFORE each attempt, used only while the install fails with
+ * E404. Twelve and a half minutes in total, front-loaded.
+ *
+ * Why retry at all when visibility already waited: `npm view` reads the packument, and the tarball
+ * behind it is served separately and later. A 404 on a tarball the packument already lists is
+ * propagation, the same effect the visibility schedule exists for, one layer down. Why this bound:
+ * on 2.5.0 the tarballs served about eight minutes after the job started, which the ten-minute
+ * initial wait already covers; the retry covers a lag up to about twelve minutes beyond whenever
+ * visibility passed, which is half again the one lag measured, so a tarball still missing at the
+ * end is worth a person's look rather than another automatic wait. Front-loaded because the common
+ * case is a tarball seconds behind its metadata.
+ */
+export const INSTALL_RETRY_SCHEDULE_S = Object.freeze([0, 30, 60, 60, 120, 120, 180, 180]);
 
 /** How many candidate tags to dereference when looking for the one at GITHUB_SHA. */
 export const MAX_TAG_DEREFS = 12;
@@ -394,7 +445,7 @@ export function isVersionVisible({ run, pkg, version, registry }) {
 }
 
 /**
- * Wait, on a bounded front-loaded schedule, until the registry serves every locked package at the
+ * Wait, on a bounded schedule, until the registry serves every locked package at the
  * published version. Reports which ones arrived, so "none of it" and "some of it" stay distinct.
  * @returns {Promise<{visible: string[], missing: string[], attempts: number, waitedMs: number}>}
  */
@@ -446,6 +497,57 @@ export function installGlobally({ run, prefix, version, registry = DEFAULT_REGIS
     '--no-fund',
     '--no-audit',
   ]);
+}
+
+/**
+ * Whether a failed install failed because the registry did not serve something yet (E404), as
+ * opposed to anything about the bytes. Only this case is retried; every other failure is BROKEN.
+ * @param {{status: number|null, stdout: string, stderr: string}} result
+ */
+export function isNotServedYet(result) {
+  if (result.status === 0) return false;
+  return /\bE404\b|\b404 Not Found\b/.test(`${result.stderr}\n${result.stdout}`);
+}
+
+/**
+ * What a 404ing install says it could not fetch: the tarball URLs npm names, else the
+ * `'<spec>' is not in this registry` specs, so a PARTIAL names the missing piece.
+ * @returns {string[]}
+ */
+export function missingFromInstall(result) {
+  const text = `${result.stderr}\n${result.stdout}`;
+  const tarballs = text.match(/https?:\/\/[^\s'"]+\.tgz/g) ?? [];
+  const specs = [...text.matchAll(/404\s+'([^']+)' is not in this registry/g)].map((m) => m[1]);
+  return [...new Set(tarballs.length > 0 ? tarballs : specs)];
+}
+
+/**
+ * Install, retrying on the bounded {@link INSTALL_RETRY_SCHEDULE_S} while the install fails with
+ * E404 and only then. Stops at the first success or the first failure of any other kind.
+ * @returns {Promise<{result: {status: number|null, stdout: string, stderr: string},
+ *   attempts: number, waitedMs: number, notServed: boolean}>}
+ */
+export async function installUntilServed({
+  run,
+  sleep: sleepFn = sleep,
+  prefix,
+  version,
+  registry = DEFAULT_REGISTRY,
+  schedule = INSTALL_RETRY_SCHEDULE_S,
+}) {
+  let attempts = 0;
+  let waitedMs = 0;
+  let result = { status: null, stdout: '', stderr: 'no install attempt was scheduled' };
+  for (const delayS of schedule) {
+    if (delayS > 0) {
+      await sleepFn(delayS * 1000);
+      waitedMs += delayS * 1000;
+    }
+    attempts++;
+    result = installGlobally({ run, prefix, version, registry });
+    if (!isNotServedYet(result)) break;
+  }
+  return { result, attempts, waitedMs, notServed: isNotServedYet(result) };
 }
 
 /**
@@ -522,7 +624,9 @@ export const RESPONSE = Object.freeze({
   PARTIAL:
     'Part of the locked set published and part did not, which looks clean from inside CI. ' +
     'Re-dispatch the release to finish it; the packages already published are what the re-run ' +
-    'has to skip, not the missing ones.',
+    'has to skip, not the missing ones. If what is missing is a tarball the registry already ' +
+    'lists, download it by hand first: if it now serves, this was propagation and the job can ' +
+    'be re-run; if it still 404s, the publish of that package did not complete.',
   BROKEN:
     "Inside npm's 72-hour window, unpublish the version — after GA a broken version is withdrawn " +
     'rather than prevented, so that is the plan and not the last resort. Outside it, `npm ' +
@@ -646,7 +750,30 @@ export async function smoke({
   }
 
   const prefix = options.prefix ?? makePrefix();
-  const installed = installGlobally({ run, prefix, version, registry });
+  const install = await installUntilServed({
+    run,
+    sleep: sleepFn,
+    prefix,
+    version,
+    registry,
+    schedule: options.installSchedule ?? INSTALL_RETRY_SCHEDULE_S,
+  });
+  const installed = install.result;
+  if (install.notServed) {
+    const missing = missingFromInstall(installed);
+    return {
+      outcome: OUTCOME.PARTIAL,
+      name: 'PARTIAL',
+      version,
+      lines: [
+        `the registry lists ${version} for the whole locked set, but npm install --global ` +
+          `${CLI_PACKAGE}@${version} still got a 404 after ${install.attempts} attempts over ` +
+          `${Math.round(install.waitedMs / 1000)}s (version from ${source})`,
+        `not served: ${missing.length > 0 ? missing.join(', ') : '(npm did not name it)'}`,
+        (installed.stderr || installed.stdout).trim().slice(0, 1000),
+      ],
+    };
+  }
   if (installed.status !== 0) {
     return {
       outcome: OUTCOME.BROKEN,

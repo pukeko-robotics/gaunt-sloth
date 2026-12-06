@@ -183,20 +183,22 @@ It **gates nothing**: the publish has already happened when it runs, so a red is
 starts a withdrawal rather than something that stopped a release. Each outcome has its own exit code
 and its own remedy, printed into the job summary — `npm unpublish` inside npm's 72-hour window,
 `npm deprecate` plus a dist-tag roll-back outside it. "Not visible yet" and "published broken" are
-reported as different things, and the registry-propagation retry is bounded — front-loaded so a
-healthy release reports in seconds, and capped at ten minutes, which is a fraction of a percent of
-the 72-hour window and short enough to leave the whole withdrawal budget intact. It is not shorter
-because a bound that expires before npm has propagated turns every second release into a false
-alarm, and a check that cries wolf gets muted.
+reported as different things. The first check waits ten minutes after the job starts, then retries
+on a bounded schedule for ten more; an install that 404s is retried for up to about twelve more
+minutes, because npm serves a tarball later than the metadata that lists it, and a tarball that
+never serves reports `PARTIAL` with its name rather than `BROKEN`. Any other install failure, and
+bins that do not run, are `BROKEN`. The waits are a fraction of a percent of the 72-hour window,
+and they are not shorter because a bound that expires before npm has propagated turns a good
+release into a false alarm, and a check that cries wolf gets muted.
 
 The version under test comes from the `gaunt-sloth@<version>` git tag that points at the run's
 commit — never from `packages/core/package.json`, which by then carries the *next* version and would
 make the job red on every successful release.
 
-Run it by hand against any published version:
+Run it by hand against any published version, skipping the ten-minute wait with `--schedule 0`:
 
 ```bash
-node scripts/post-publish-smoke.mjs --version 2.0.0-beta.10
+node scripts/post-publish-smoke.mjs --version 2.0.0-beta.10 --schedule 0
 ```
 
 It always installs into an explicit `--prefix` (a fresh temp dir by default) and never touches an

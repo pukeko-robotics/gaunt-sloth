@@ -367,16 +367,19 @@ describe('scripts/post-publish-smoke.mjs', () => {
         expect(seen.attempts).toBe(VISIBILITY_SCHEDULE_S.length);
       });
 
-      it('costs a healthy release nothing: the first attempt waits not at all', async () => {
-        const { VISIBILITY_SCHEDULE_S } = await import(HELPER);
-        expect(VISIBILITY_SCHEDULE_S[0]).toBe(0);
+      it('waits ten minutes before the first check, so the tarballs have time to follow the metadata', async () => {
+        // OPS-163: the metadata `npm view` reads lands before the tarballs `npm install` fetches,
+        // so a check that ran at once passed visibility and then 404ed on the install.
+        const { VISIBILITY_SCHEDULE_S, INITIAL_WAIT_S } = await import(HELPER);
+        expect(INITIAL_WAIT_S).toBe(600);
+        expect(VISIBILITY_SCHEDULE_S[0]).toBe(INITIAL_WAIT_S);
       });
 
-      it('is front-loaded — no delay is ever shorter than the one before it', async () => {
+      it('is front-loaded after the initial wait — no delay in the tail is shorter than the one before it', async () => {
         const { VISIBILITY_SCHEDULE_S } = await import(HELPER);
-        const backwards = VISIBILITY_SCHEDULE_S.filter(
-          (delay: number, i: number) => i > 0 && delay < VISIBILITY_SCHEDULE_S[i - 1]
-        );
+        const tail = VISIBILITY_SCHEDULE_S.slice(1);
+        expect(tail.length).toBeGreaterThan(1);
+        const backwards = tail.filter((delay: number, i: number) => i > 0 && delay < tail[i - 1]);
         expect(backwards).toEqual([]);
       });
 
@@ -570,6 +573,103 @@ describe('scripts/post-publish-smoke.mjs', () => {
       ]);
       expect(result.name).toBe('BROKEN');
       expect(result.outcome).toBe(3);
+    });
+
+    /**
+     * OPS-163 — the packument can list a version before its tarball is served. On 2.5.0 the
+     * `gaunt-sloth` and core tarballs 404ed for minutes after `npm view` showed the version, and a
+     * single install read that as BROKEN.
+     */
+    const TARBALL_URL = `https://registry.npmjs.org/gaunt-sloth/-/gaunt-sloth-${PUBLISHED}.tgz`;
+    const TARBALL_404 = fail(
+      `npm error code E404\nnpm error 404 Not Found - GET ${TARBALL_URL} - Not found\n`,
+      1
+    );
+
+    /** An install that 404s on the tarball for the first `notServedFor` attempts, then succeeds. */
+    function lateTarball(notServedFor: number) {
+      let attempts = 0;
+      const handler: Handler = (command, args) => {
+        if (command !== 'npm' || args[0] !== 'install') return undefined;
+        attempts++;
+        return attempts <= notServedFor ? TARBALL_404 : ok('added 1 package\n');
+      };
+      return { handler, attempts: () => attempts };
+    }
+
+    it('waits for a tarball the registry lists but does not serve yet, then passes', async () => {
+      const late = lateTarball(2);
+      const result = await smokeWith(
+        [
+          ghTags(NORMAL_TAGS),
+          ghDeref(NORMAL_DEREF),
+          npmView(await allVisibleAt(PUBLISHED)),
+          late.handler,
+          bins(PUBLISHED),
+          npmDistTags({ latest: '2.0.0-beta.5', beta: PUBLISHED }),
+        ],
+        { options: { installSchedule: [0, 1, 1, 1] } }
+      );
+      expect(result.name).toBe('OK');
+      expect(late.attempts()).toBe(3);
+    });
+
+    it('retries a 404ing install on the shipped default schedule when none is passed', async () => {
+      // The tests around this inject a short schedule; this pins the default the release runs on.
+      const { installUntilServed, INSTALL_RETRY_SCHEDULE_S } = await import(HELPER);
+      const late = lateTarball(Number.POSITIVE_INFINITY);
+      const { run } = runner(late.handler);
+      const seen = await installUntilServed({
+        run,
+        sleep: noSleep,
+        prefix: '/p',
+        version: PUBLISHED,
+      });
+      expect(seen.notServed).toBe(true);
+      expect(seen.attempts).toBe(INSTALL_RETRY_SCHEDULE_S.length);
+      expect(INSTALL_RETRY_SCHEDULE_S[0]).toBe(0);
+      const total = INSTALL_RETRY_SCHEDULE_S.reduce((a: number, b: number) => a + b, 0);
+      // Long enough to cover the eight-minute lag measured on 2.5.0, short enough to report.
+      expect(total).toBeGreaterThanOrEqual(480);
+      expect(total).toBeLessThanOrEqual(1800);
+    });
+
+    it('reports PARTIAL, naming the tarball, when it never serves within the schedule', async () => {
+      const late = lateTarball(Number.POSITIVE_INFINITY);
+      const result = await smokeWith(
+        [
+          ghTags(NORMAL_TAGS),
+          ghDeref(NORMAL_DEREF),
+          npmView(await allVisibleAt(PUBLISHED)),
+          late.handler,
+        ],
+        { options: { installSchedule: [0, 1, 1] } }
+      );
+      expect(result.name).toBe('PARTIAL');
+      expect(result.outcome).toBe(6);
+      expect(result.lines.join(' ')).toContain(TARBALL_URL);
+      // The schedule is spent, and no more: three attempts for three entries.
+      expect(late.attempts()).toBe(3);
+    });
+
+    it('still reports BROKEN, without retrying, when the install fails for any other reason', async () => {
+      let installs = 0;
+      const result = await smokeWith(
+        [
+          ghTags(NORMAL_TAGS),
+          ghDeref(NORMAL_DEREF),
+          npmView(await allVisibleAt(PUBLISHED)),
+          (command, args) => {
+            if (command !== 'npm' || args[0] !== 'install') return undefined;
+            installs++;
+            return fail('npm error code ETARGET\nnpm error notarget No matching version', 1);
+          },
+        ],
+        { options: { installSchedule: [0, 1, 1] } }
+      );
+      expect(result.name).toBe('BROKEN');
+      expect(result.outcome).toBe(3);
+      expect(installs).toBe(1);
     });
 
     it('reports DIST_TAG when the bytes are sound but the channel tag is not', async () => {
