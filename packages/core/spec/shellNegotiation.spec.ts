@@ -32,6 +32,7 @@ import { classifyCommand } from '#src/core/shell/arity.js';
 import { normalizeCommand } from '#src/core/shell/normalize.js';
 import { peekProjectDir, setProjectDir } from '#src/utils/systemUtils.js';
 import { SHELL_ALLOWLIST_FILE } from '#src/constants.js';
+import { buildHarnessNoticeMessage } from '#src/core/shell/backgroundCommands.js';
 
 /**
  * [[EXT-29]] §5 — **the negotiation, driven through the real decision path.**
@@ -1416,6 +1417,80 @@ describe('[[EXT-29]] §5 — the bounded agent↔rater negotiation at `auto`', (
       // …and no rating ever carried the exchange anyway.
       expect(ratings[2].user).not.toContain('rm -rf ./a');
       expect(ratings[2].user).not.toContain('<user_messages>');
+    });
+
+    /**
+     * [[EXT-217]] — **a harness notice is not the human being reached.** A background command's
+     * end arrives as a turn of its own, carried on a HumanMessage because no other role is valid
+     * there. If the runner read it as a user turn, a command finishing would wipe both bounds in
+     * the middle of an argument nobody had been asked about, and its output — data, not the user —
+     * would sit in the provenance window the alignment checker reads as the user's words. Driven
+     * across turns of ONE runner, as the test above is, so the claim can be false.
+     */
+    it('a harness-notice turn neither ends the negotiation nor enters the user window', async () => {
+      const ratings: { system: string; user: string }[] = [];
+      const invoke = vi.fn().mockImplementation((messages: { content: string }[]) => {
+        ratings.push({ system: messages[0].content, user: messages[1].content });
+        return Promise.resolve({ outcome: 'destructive', reason: 'scripted' });
+      });
+      const config = {
+        llm: { withStructuredOutput: vi.fn().mockReturnValue({ invoke }) },
+        streamOutput: true as const,
+        approvals: { mode: 'auto' },
+        commands: { code: { builtInTools: { run_shell_command: { enabled: true } } } },
+      } as unknown as GthConfig;
+
+      const turnOf = (...commands: string[]) => {
+        let pending = mockAgent.getPendingToolInterrupts.mockReset();
+        for (const command of commands) {
+          pending = pending.mockResolvedValueOnce([
+            { name: 'run_shell_command', args: { command } },
+          ]);
+        }
+        pending.mockResolvedValue([]);
+        mockAgent.streamResume.mockReset().mockResolvedValue(streamOf(''));
+        mockAgent.stream.mockReset().mockResolvedValue(streamOf('x'));
+      };
+
+      const runner = new GthAgentRunner(statusUpdate);
+      await runner.init('code', config);
+      runner.setToolApprovalCallback(() => ({ type: 'reject' }));
+
+      const negotiation = () =>
+        (runner as unknown as { negotiation: ShellNegotiationState }).negotiation;
+      const transcript = () =>
+        negotiation()
+          .transcript()
+          .map((r) => r.command);
+
+      turnOf('rm -rf ./a');
+      await runner.processMessages([new HumanMessage('clean the build')]);
+      expect(transcript()).toEqual(['rm -rf ./a']);
+
+      const notice = buildHarnessNoticeMessage([
+        {
+          handle: 'bg-1',
+          command: 'npm test',
+          toolName: 'run_tests',
+          outcome: { kind: 'exited', exitCode: 0 },
+          runtimeMs: 1_000,
+          body: 'NOTICE-BODY-MARKER',
+        },
+      ]);
+      turnOf('rm -rf ./b');
+      await runner.processMessages([notice]);
+      expect(transcript(), 'the notice turn did not clear the transcript').toEqual([
+        'rm -rf ./a',
+        'rm -rf ./b',
+      ]);
+      expect(negotiation().retainedUserMessages().join('\n')).toContain('clean the build');
+      expect(negotiation().retainedUserMessages().join('\n')).not.toContain('NOTICE-BODY-MARKER');
+
+      // CONTROL: the same runner, one REAL user turn later, does clear it — so the notice turn's
+      // survival above is the notice's doing, not a runner that never clears.
+      turnOf('rm -rf ./c');
+      await runner.processMessages([new HumanMessage('do the other thing')]);
+      expect(transcript()).toEqual(['rm -rf ./c']);
     });
 
     /**
