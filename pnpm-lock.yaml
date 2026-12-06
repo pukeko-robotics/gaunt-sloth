@@ -102,11 +102,11 @@ importers:
         specifier: ^1.5.2
         version: 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph':
-        specifier: ^1.7.5
-        version: 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+        specifier: ^1.7.7
+        version: 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       '@langchain/mcp-adapters':
         specifier: 2.0.3
-        version: 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(zod@4.6.7))
+        version: 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
@@ -117,8 +117,8 @@ importers:
         specifier: ^5.3.0
         version: 5.3.0
       langchain:
-        specifier: ^1.6.8
-        version: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
+        specifier: ^1.6.10
+        version: 1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
       undici:
         specifier: ~8.14.0
         version: 8.14.0
@@ -154,14 +154,14 @@ importers:
         specifier: workspace:*
         version: link:../review
       '@langchain/anthropic':
-        specifier: ^1.6.6
-        version: 1.6.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
+        specifier: ^1.6.7
+        version: 1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/core':
         specifier: ^1.5.2
         version: 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/deepseek':
-        specifier: ^1.1.26
-        version: 1.1.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.1.27
+        version: 1.1.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       '@langchain/google':
         specifier: ^0.2.17
         version: 0.2.17(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
@@ -169,20 +169,20 @@ importers:
         specifier: ^1.3.2
         version: 1.3.2(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/langgraph':
-        specifier: ^1.7.5
-        version: 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+        specifier: ^1.7.7
+        version: 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       '@langchain/ollama':
         specifier: ^1.3.1
         version: 1.3.1(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/openai':
-        specifier: ^1.8.5
-        version: 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.8.6
+        version: 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       '@langchain/openrouter':
-        specifier: ^0.4.26
-        version: 0.4.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
+        specifier: ^0.4.27
+        version: 0.4.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
       '@langchain/xai':
-        specifier: ^1.5.7
-        version: 1.5.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.5.8
+        version: 1.5.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       commander:
         specifier: ^15.1.0
         version: 15.1.0
@@ -234,14 +234,14 @@ importers:
   packages/core:
     dependencies:
       '@langchain/anthropic':
-        specifier: ^1.6.6
-        version: 1.6.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
+        specifier: ^1.6.7
+        version: 1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/core':
         specifier: ^1.5.2
         version: 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/deepseek':
-        specifier: ^1.1.26
-        version: 1.1.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.1.27
+        version: 1.1.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       '@langchain/google':
         specifier: ^0.2.17
         version: 0.2.17(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
@@ -249,20 +249,20 @@ importers:
         specifier: ^1.3.2
         version: 1.3.2(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/langgraph':
-        specifier: ^1.7.5
-        version: 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+        specifier: ^1.7.7
+        version: 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       '@langchain/ollama':
         specifier: ^1.3.1
         version: 1.3.1(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/openai':
-        specifier: ^1.8.5
-        version: 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.8.6
+        version: 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       '@langchain/openrouter':
-        specifier: ^0.4.26
-        version: 0.4.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
+        specifier: ^0.4.27
+        version: 0.4.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
       '@langchain/xai':
-        specifier: ^1.5.7
-        version: 1.5.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+        specifier: ^1.5.8
+        version: 1.5.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       jiti:
         specifier: ^2.7.0
         version: 2.7.0
@@ -270,8 +270,8 @@ importers:
         specifier: ^3.3.1
         version: 3.3.1
       langchain:
-        specifier: ^1.6.8
-        version: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
+        specifier: ^1.6.10
+        version: 1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
       string-width:
         specifier: ^8.3.0
         version: 8.3.0
@@ -290,7 +290,7 @@ importers:
     devDependencies:
       '@gaunt-sloth/batch':
         specifier: 2.4.2
-        version: 2.4.2(b1f6dd4914b2a412a1362c85971905b6)
+        version: 2.4.2(8342c4dcfa7ec917a1749a7da8943542)
       fast-xml-parser:
         specifier: ^5.12.1
         version: 5.12.1
@@ -299,7 +299,7 @@ importers:
     devDependencies:
       '@gaunt-sloth/batch':
         specifier: 2.4.2
-        version: 2.4.2(b1f6dd4914b2a412a1362c85971905b6)
+        version: 2.4.2(8342c4dcfa7ec917a1749a7da8943542)
 
   packages/review:
     dependencies:
@@ -310,11 +310,11 @@ importers:
         specifier: ^1.5.2
         version: 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph':
-        specifier: ^1.7.5
-        version: 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+        specifier: ^1.7.7
+        version: 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       langchain:
-        specifier: ^1.6.8
-        version: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
+        specifier: ^1.6.10
+        version: 1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -711,8 +711,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@langchain/anthropic@1.6.6':
-    resolution: {integrity: sha512-tBsnERCfJsr7GetZYK8esUzvV6rzlvbKK8BqKrzgTuW1TVDnxvtzh7404N0hOcdvW5zTiSr/CkiwNBtR7s8ryw==}
+  '@langchain/anthropic@1.6.7':
+    resolution: {integrity: sha512-moj3cvXSpoBvCehdSxECKyRERTSKZLoqprrU1R4eXwGvdU1yzvQNsEfMouH1sSg5/BSd3bsZMr5oqxj510IQFw==}
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.2
@@ -721,8 +721,8 @@ packages:
     resolution: {integrity: sha512-qWVSMSnLu/7VQP0vqGCO+rj62LYONOZw1Yhy7pfN7WTOhyx827FSANvexFYQs64Cq8j2dQg8GiGHcBKpnrrB2w==}
     engines: {node: '>=20'}
 
-  '@langchain/deepseek@1.1.26':
-    resolution: {integrity: sha512-xzX2l5jw8+BtKVIFVE/AZpV2e9ho4eZVML8LSzZR3SoTBeHx/hyQllxgL8mt1stLwxrC4T6KDLIVuncFY5mw4w==}
+  '@langchain/deepseek@1.1.27':
+    resolution: {integrity: sha512-xG3gqbr1wpOw5znrqnkWRhuajkXwFTF8ytQG20CXypo6bTLgmJdJL88iR2gihZAOC9a7xTacx4jJbjL08UpgAg==}
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.2
@@ -764,6 +764,13 @@ packages:
       '@langchain/core': ^1.5.2
       zod: ^3.25.32 || ^4.2.0
 
+  '@langchain/langgraph@1.7.7':
+    resolution: {integrity: sha512-Ld4LddzssjOSQ5YCccRpToj220fY5OftDa/NRTgZpcJD+8OC5KN3hcy1E5/oZgO9CemH6SHB1Ni5HQGIeX2m1Q==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      '@langchain/core': ^1.5.2
+      zod: ^3.25.32 || ^4.2.0
+
   '@langchain/mcp-adapters@2.0.3':
     resolution: {integrity: sha512-DQ75p5pQIzscmxp18uDxMRZJ4d9kDJQ/uFpfd5xcMvdmrQn0xKnF//fOdu3FKCejAHNa/Qi3j2ZpMeJ+n8+EHA==}
     engines: {node: '>=20.10.0'}
@@ -777,14 +784,14 @@ packages:
     peerDependencies:
       '@langchain/core': ^1.5.2
 
-  '@langchain/openai@1.8.5':
-    resolution: {integrity: sha512-BOwfSNIquC+8E5hJqoYiO7PTuXDo271bMNHeKk+KYFG9+mY5cJ9O5gfnvhEy0Y+AlE6gi5XfVtVrWbvRcZs2iA==}
+  '@langchain/openai@1.8.6':
+    resolution: {integrity: sha512-Z1/UuKzrTF4F2gSDSjembR0+LT+UtRF1wnaEf6w0cGyfNwhpcZs59lN8txHf76UcsVnvm7FAf0ym0KltmPy8mg==}
     engines: {node: '>=22'}
     peerDependencies:
       '@langchain/core': ^1.5.2
 
-  '@langchain/openrouter@0.4.26':
-    resolution: {integrity: sha512-MpMcRC5ale7vBoNCt120LrFwfn06T6GrXmcdOxZADS9Lwk4NQR0hoZFb0gySmFKC9G0paSkjWtToo6czzr3JTA==}
+  '@langchain/openrouter@0.4.27':
+    resolution: {integrity: sha512-rgZ9GbjYbFaPBVJdlcj0QTmTpT/i0zNaesA3+1Ccy2V+D4kFxCkewRoCJFGz0mU/C0pxc1yYv3GgyI/OA1eFhw==}
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.2
@@ -792,8 +799,8 @@ packages:
   '@langchain/protocol@0.0.21':
     resolution: {integrity: sha512-HJS8Cd5GJ437MIrCnbrPHx0FJcluyOk5HdZzD081ap4SBzfWpAj/6AtI7fqpNSMo6VZEoEdaN9fIts8R0XR1AQ==}
 
-  '@langchain/xai@1.5.7':
-    resolution: {integrity: sha512-fWNNoVjxoBYgy/2uiuXLNxDgGPnsQs4RJzNuz/tb4p8VlaAVhyts6BmoTNQdhFGFhp6C0gXagm3IjetzNLGk3A==}
+  '@langchain/xai@1.5.8':
+    resolution: {integrity: sha512-8+0494W9BasEEqnv555XzetgjDj40oQ2cmtryDdAexpMzawZ0mvMDCQKqPtdpvFTYDU2KjOCZi853MWW6kPqeA==}
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.2
@@ -1911,8 +1918,8 @@ packages:
   koffi@3.3.4:
     resolution: {integrity: sha512-31Vr+LM+w1dEsNcOJtJWvYyUTjVc/SWOxNDZJxfhsBC6qZ5YVn98n5x1oBbDq5skxCbWD4SByJpNmq63fvg9Aw==}
 
-  langchain@1.6.7:
-    resolution: {integrity: sha512-dahToKwQzAFXvXuwOcZYRW+Zp1fm88syblfIdeUhnu0O+kZ0v/8DoPkU7pG+rnLIcbfbPTO3shgzUZdVKBlSNA==}
+  langchain@1.6.10:
+    resolution: {integrity: sha512-RvbvH872Xs7/QEZ8PVBC6PGhUKVxHwNhD//Ry0tGxKT4TfQMImlxnOnQu5A+qDhLMbfBY5R8ON4oCyRSmBqaAQ==}
     engines: {node: '>=20'}
     peerDependencies:
       '@langchain/core': ^1.5.2
@@ -2849,20 +2856,20 @@ snapshots:
       '@eslint/core': 1.2.1
       levn: 0.4.1
 
-  '@gaunt-sloth/agent@2.4.2(b1f6dd4914b2a412a1362c85971905b6)':
+  '@gaunt-sloth/agent@2.4.2(8342c4dcfa7ec917a1749a7da8943542)':
     dependencies:
       '@a2a-js/sdk': 1.3.0(@bufbuild/protobuf@2.16.0)(express@5.3.0)
       '@ag-ui/core': 1.0.5(zod@4.6.7)
       '@ag-ui/encoder': 1.0.5(zod@4.6.7)
       '@agentclientprotocol/sdk': 2.9.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
-      '@gaunt-sloth/core': 2.4.2(c23c1e1a4763a42aeba5287e3c74cd32)
+      '@gaunt-sloth/core': 2.4.2(96086696058ee9fd0656955ad5f2fe1f)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
-      '@langchain/mcp-adapters': 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(zod@4.6.7))
+      '@langchain/mcp-adapters': 2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))
       '@modelcontextprotocol/client': 2.4.0
       diff: 9.0.0
       express: 5.3.0
-      langchain: 1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
+      langchain: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
       undici: 8.13.1
       uuid: 14.0.3
       zod: 4.6.7
@@ -2891,10 +2898,10 @@ snapshots:
       - supports-color
       - ws
 
-  '@gaunt-sloth/batch@2.4.2(b1f6dd4914b2a412a1362c85971905b6)':
+  '@gaunt-sloth/batch@2.4.2(8342c4dcfa7ec917a1749a7da8943542)':
     dependencies:
-      '@gaunt-sloth/agent': 2.4.2(b1f6dd4914b2a412a1362c85971905b6)
-      '@gaunt-sloth/core': 2.4.2(c23c1e1a4763a42aeba5287e3c74cd32)
+      '@gaunt-sloth/agent': 2.4.2(8342c4dcfa7ec917a1749a7da8943542)
+      '@gaunt-sloth/core': 2.4.2(96086696058ee9fd0656955ad5f2fe1f)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       yaml: 2.9.1
       zod: 4.6.7
@@ -2923,24 +2930,24 @@ snapshots:
       - supports-color
       - ws
 
-  '@gaunt-sloth/core@2.4.2(c23c1e1a4763a42aeba5287e3c74cd32)':
+  '@gaunt-sloth/core@2.4.2(96086696058ee9fd0656955ad5f2fe1f)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       jiti: 2.7.0
       jsonc-parser: 3.3.1
-      langchain: 1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
+      langchain: 1.6.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1)
       string-width: 8.3.0
       zod: 4.6.7
     optionalDependencies:
-      '@langchain/anthropic': 1.6.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
-      '@langchain/deepseek': 1.1.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/anthropic': 1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
+      '@langchain/deepseek': 1.1.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       '@langchain/google': 0.2.17(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/groq': 1.3.2(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
       '@langchain/ollama': 1.3.1(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
-      '@langchain/openai': 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
-      '@langchain/openrouter': 0.4.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
-      '@langchain/xai': 1.5.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/openai': 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/openrouter': 0.4.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
+      '@langchain/xai': 1.5.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
     transitivePeerDependencies:
       - '@opentelemetry/api'
       - '@opentelemetry/exporter-trace-otlp-proto'
@@ -3063,7 +3070,7 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.4':
     optional: true
 
-  '@langchain/anthropic@1.6.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))':
+  '@langchain/anthropic@1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))':
     dependencies:
       '@anthropic-ai/sdk': 1.9.0(zod@4.6.7)
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
@@ -3085,10 +3092,10 @@ snapshots:
       - openai
       - ws
 
-  '@langchain/deepseek@1.1.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
+  '@langchain/deepseek@1.1.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
-      '@langchain/openai': 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/openai': 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
       - '@smithy/hash-node'
@@ -3137,10 +3144,30 @@ snapshots:
       - react
       - react-dom
 
-  '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(zod@4.6.7))':
+  '@langchain/langgraph@1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)':
+    dependencies:
+      '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
+      '@langchain/langgraph-checkpoint': 1.2.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))
+      '@langchain/langgraph-sdk': 1.17.0(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)
+      '@langchain/protocol': 0.0.21
+      '@standard-schema/spec': 1.1.0
+      zod: 4.6.7
+    transitivePeerDependencies:
+      - react
+      - react-dom
+
+  '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
+      '@modelcontextprotocol/client': 2.4.0
+      '@modelcontextprotocol/core': 2.4.0
+      zod: 4.6.7
+
+  '@langchain/mcp-adapters@2.0.3(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@langchain/langgraph@1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7))':
+    dependencies:
+      '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
+      '@langchain/langgraph': 1.7.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
       '@modelcontextprotocol/client': 2.4.0
       '@modelcontextprotocol/core': 2.4.0
       zod: 4.6.7
@@ -3150,7 +3177,7 @@ snapshots:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       ollama: 0.6.4
 
-  '@langchain/openai@1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
+  '@langchain/openai@1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       js-tiktoken: 1.0.21
@@ -3164,10 +3191,10 @@ snapshots:
       - undici
       - ws
 
-  '@langchain/openrouter@0.4.26(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)':
+  '@langchain/openrouter@0.4.27(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
-      '@langchain/openai': 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/openai': 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
       eventsource-parser: 4.1.3
       openai: 7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)
     transitivePeerDependencies:
@@ -3181,10 +3208,10 @@ snapshots:
 
   '@langchain/protocol@0.0.21': {}
 
-  '@langchain/xai@1.5.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
+  '@langchain/xai@1.5.8(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)':
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
-      '@langchain/openai': 1.8.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
+      '@langchain/openai': 1.8.6(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(google-auth-library@11.3.4)(undici@8.14.0)
     transitivePeerDependencies:
       - '@aws-sdk/credential-provider-node'
       - '@smithy/hash-node'
@@ -4251,7 +4278,7 @@ snapshots:
       '@koromix/koffi-win32-ia32': 3.3.4
       '@koromix/koffi-win32-x64': 3.3.4
 
-  langchain@1.6.7(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)):
+  langchain@1.6.10(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))(react@19.3.1):
     dependencies:
       '@langchain/core': 1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7))
       '@langchain/langgraph': 1.7.5(@langchain/core@1.5.2(@opentelemetry/api@1.10.0)(openai@7.57.0(google-auth-library@11.3.4)(undici@8.14.0)(zod@4.6.7)))(react@19.3.1)(zod@4.6.7)
