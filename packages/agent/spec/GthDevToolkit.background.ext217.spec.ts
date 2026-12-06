@@ -556,7 +556,11 @@ describe('EXT-217 — the toolkit seam', () => {
     const mock = makeChild(FAKE_PID);
     childProcessMock.spawn.mockReturnValueOnce(mock.child as never);
     const toolkit = new GthDevToolkit({ shell: { enabled: true } }, undefined, undefined, registry);
+    // [[EXT-219]] — the change signal the status bar counts from, heard through a real toolkit.
+    const counts: number[] = [];
+    registry.onChange(() => counts.push(registry.running().length));
     await exec(toolkit, 'npm run dev', { background: true });
+    expect(counts).toEqual([1]);
 
     mock.emitStdout('listening on 5173\n');
     const first = await callTool(toolkit, 'read_background_output', { handle: 'bg-1' });
@@ -570,8 +574,11 @@ describe('EXT-217 — the toolkit seam', () => {
     const stopping = callTool(toolkit, 'stop_background_command', { handle: 'bg-1' });
     await vi.advanceTimersByTimeAsync(0);
     expectGroupKilled();
+    // Killed but not yet closed: still running, so the count has not moved.
+    expect(counts).toEqual([1]);
     mock.close(null);
     const stopped = await stopping;
+    expect(counts).toEqual([1, 0]);
     expect(stopped).toBe(
       "Executing 'npm run dev'...\n\n<COMMAND_OUTPUT>\nGET /\n</COMMAND_OUTPUT>\n" +
         "\n\nCommand 'npm run dev' was stopped by your stop_background_command call. It did not " +
@@ -606,11 +613,15 @@ describe('EXT-217 — the toolkit seam', () => {
       }
     });
     const toolkit = new GthDevToolkit({ shell: { enabled: true } }, undefined, undefined, registry);
+    // [[EXT-219]] — `/clear` and session end reach the status bar's count through the close.
+    const counts: number[] = [];
+    registry.onChange(() => counts.push(registry.running().length));
     await exec(toolkit, 'npm run dev', { background: true });
     expect(registry.running()).toHaveLength(1);
 
     await registry.closeAll();
 
+    expect(counts).toEqual([1, 0]);
     expectGroupKilled();
     expect(registry.running()).toEqual([]);
     expect(registry.hasNotices()).toBe(false);

@@ -53,6 +53,7 @@ import type { TuiAgent, TuiDebugCapture } from '#src/tui/types.js';
 import { createApprovalBridge, createAttackHaltBridge } from '#src/tui/approvalBridges.js';
 import type { LiveNegotiationRound } from '@gaunt-sloth/core/core/shell/negotiation.js';
 import { describeBackgroundEnd } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
+import { subscribeBackgroundCountFor } from '#src/tui/backgroundCount.js';
 import {
   collectMcpOverview,
   renderHistory,
@@ -792,6 +793,12 @@ async function runTuiSession(
       // predates background commands has none to report.
       subscribeHarnessNotices(listener) {
         return runner.getBackgroundCommands?.().onEnd(listener) ?? (() => {});
+      },
+      // [[EXT-219]] — the status bar's background count; see `subscribeBackgroundCountFor`.
+      // Optional-called, like `subscribeHarnessNotices` above: a spec's runner stand-in may have
+      // no registry.
+      subscribeBackgroundCount(listener) {
+        return subscribeBackgroundCountFor(runner.getBackgroundCommands?.(), listener);
       },
       takeHarnessTurn() {
         const notice = runner.takeHarnessNotice?.() ?? null;

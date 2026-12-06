@@ -41,7 +41,11 @@ Rules:
   hidden`. Single-source these so the slash command and the keyboard shortcut emit identical copy.
 - **Tone.** `tone: 'info'` (cyan title, the default) for normal feedback; `tone: 'warn'` (yellow)
   for caution — e.g. the **unknown-command** notice, which never forwards the text to the model and
-  points the user at `/help`.
+  points the user at `/help`. The TUI's transcript notices also take `tone: 'muted'` (DL-8): title
+  and lines in an explicit **grey**, the title not bold, for gaunt-sloth's own technical detail
+  that is neither the model's voice nor something the user must act on — the harness notice that a
+  background command ended. It is an explicit colour rather than `dimColor`, because some terminals
+  draw faint default-foreground text at full brightness. Slash commands do not use it.
 - **A command that was refused says so, and the remedy it names has to be true of the config the
   user actually wrote (DL-1, DL-4).** A command whose effect the configuration forbids must not
   report the effect: `/autocompact 300K` under a config that turns automatic compaction off changes
@@ -785,7 +789,9 @@ row and never draws this line.
   unmounted with it whenever something else owns the keyboard — an approval prompt, the attack
   banner, the approvals picker, a focused debug pane.
 - **Single-line, stable status bar** (`tui/components/StatusBar.tsx`). One dim line carrying
-  session context — **mode · model (provider) · turn counter · ready** — when idle; a spinner +
+  session context — **mode · model (provider) · turn counter · ready** — when idle, plus
+  **`bg: N`** after the turn counter while N background commands are running (absent at zero, and
+  clipped before the turn counter when the row is too narrow); a spinner +
   `Thinking… (Esc to interrupt)` while a turn runs. Keep it to one line and free of streaming
   progress (that belongs to the live turn) so it never flickers. **The running label names a
   different wait when there is one (DL-1, DL-4):** the `activity` prop replaces `Thinking…` while
@@ -1204,6 +1210,9 @@ Colour is **meaningful, not decorative**. Use the shared palette consistently:
 - **red** — error (failed tool calls).
 - **magenta** — a completed tool call (and H1 in markdown; and the launch-banner sloth face).
 - **dim** — secondary/contextual text: body lines, rules, the status bar, system lines.
+- **grey** — gaunt-sloth's technical detail, muted on purpose (`muted`-tone notices). An explicit
+  colour, for where the muting must show: `dim` on the default foreground is not drawn by every
+  terminal.
 - **bold** — the load-bearing line (the notice title; the *what*).
 
 ## The conversation viewport vs the dock (DL-2, DL-10)

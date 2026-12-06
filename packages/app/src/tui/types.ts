@@ -144,6 +144,14 @@ export interface TuiAgent {
    */
   takeHarnessTurn?(): HarnessTurn | null;
   /**
+   * [[EXT-219]] — subscribe to the number of background commands running. The listener is called
+   * once at once with the current count, then on every start and every end (an exit, a kill, a
+   * `stop_background_command`, and the kill `/clear` and session end make). Returns the
+   * unsubscribe. Optional so the fixture agent (no runner, no background commands) may omit it;
+   * the status bar then never shows the segment.
+   */
+  subscribeBackgroundCount?(listener: (count: number) => void): () => void;
+  /**
    * The user asked for this conversation to be forgotten: `/clear`, which by itself only empties
    * the on-screen transcript. The agent drops everything that is state of the conversation being
    * left — the model's thread, so subsequent turns start from an empty model context, and

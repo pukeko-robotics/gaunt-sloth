@@ -59,6 +59,30 @@ function resolveColumns(columns: number | undefined): number {
 }
 
 /**
+ * [[EXT-219]] — the idle bar's background-command segment: `bg: N` while at least one background
+ * command is running, and nothing at all otherwise.
+ *
+ * **Shown only while something runs, unlike `turns: N`.** The turn counter is session context that
+ * is always true and always shown; a background count of zero is the ordinary state and says
+ * nothing, so drawing `bg: 0` would spend columns on every session that never starts one, and the
+ * segment's appearing at all is what tells the user something is still running. It is worded like
+ * the existing segments (`label: value`, dim, single-cell characters).
+ *
+ * **Placed after `turns: N`, so it gives way before the turn counter.** The bar makes one width
+ * decision by arithmetic (the provider, `statusBarSegments`); everything past it is clipped from
+ * the END of the row by the render's `truncate-end`. Sitting between `turns: N` and `ready`, the
+ * segment is clipped after `ready` and before the turn counter, with no new arithmetic and no
+ * change to the row budget.
+ *
+ * **Idle row only.** While a turn runs the bar shows the spinner row instead of the segments, as
+ * it does for the turn counter; the count reappears when the turn ends, which is also when a
+ * command started during the turn is most likely still running.
+ */
+export function backgroundSegment(count: number | undefined): string | null {
+  return count !== undefined && count > 0 ? `bg: ${count}` : null;
+}
+
+/**
  * CFG-38 — assemble the idle bar's dim segment run, and make the ONE width decision this bar has.
  *
  * Pure, and exported, for the reason `ruleWidth` and `launchBannerRows` are: the decision below is
@@ -89,6 +113,8 @@ export function statusBarSegments(input: {
   modelDisplayName?: string;
   modelProviderType?: string;
   turnCount?: number;
+  /** [[EXT-219]] — background commands running; see {@link backgroundSegment}. */
+  backgroundCount?: number;
   /**
    * Columns already spoken for by a sibling `<Text>` on this same line (the approvals badge). It
    * is a separate node so it can carry its own colour, but the terminal wraps the row as a whole,
@@ -103,7 +129,13 @@ export function statusBarSegments(input: {
   const budget = columns - (input.reservedColumns ?? 0);
 
   const build = (modelSegment: string | null): string =>
-    [input.mode, modelSegment, `turns: ${input.turnCount ?? 0}`, 'ready']
+    [
+      input.mode,
+      modelSegment,
+      `turns: ${input.turnCount ?? 0}`,
+      backgroundSegment(input.backgroundCount),
+      'ready',
+    ]
       .filter(Boolean)
       .join(SEPARATOR);
 
@@ -192,6 +224,7 @@ export function statusBarRow(input: {
   modelDisplayName?: string;
   modelProviderType?: string;
   turnCount?: number;
+  backgroundCount?: number;
   columns?: number;
   debugHint?: boolean;
   approvals?: StatusBarApprovals;
@@ -206,6 +239,7 @@ export function statusBarRow(input: {
     modelDisplayName: input.modelDisplayName,
     modelProviderType: input.modelProviderType,
     turnCount: input.turnCount,
+    backgroundCount: input.backgroundCount,
     reservedColumns: displayWidth(full),
     columns,
   });
@@ -244,6 +278,7 @@ export function StatusBar({
   modelDisplayName,
   modelProviderType,
   turnCount,
+  backgroundCount,
   debugHint,
   approvals,
   columns,
@@ -275,6 +310,8 @@ export function StatusBar({
   /** Live terminal width, for the row's fit decisions. Unknown falls back to 80 columns. */
   columns?: number;
   turnCount?: number;
+  /** [[EXT-219]] — background commands running; drawn as `bg: N` only while above zero. */
+  backgroundCount?: number;
   /** When the docked debug panel is open but unfocused, surface how to step into it. */
   debugHint?: boolean;
   /**
@@ -291,6 +328,7 @@ export function StatusBar({
     modelDisplayName,
     modelProviderType,
     turnCount,
+    backgroundCount,
     columns,
     debugHint,
     approvals,

@@ -232,6 +232,10 @@ export function App(props: TuiAppProps): React.ReactElement {
    */
   const [waitActivity, setWaitActivity] = useState<string | undefined>(undefined);
   const [turnCount, setTurnCount] = useState(props.resumed?.turns.length ?? 0);
+  // [[EXT-219]] — background commands running, for the status bar. Never set by the App itself
+  // (not even zeroed on `/clear`): the registry is the only authority, and a command `/clear` has
+  // killed is still running until its process closes.
+  const [backgroundCount, setBackgroundCount] = useState(0);
   // Subagent tree, folded from `task` tool calls on the live event stream. No backend dispatches
   // subagents in this release, so nothing fills it today; kept for GS2-25's lean primitive.
   const [subagents, setSubagents] = useState<SubagentTreeViewModel>(initialSubagentTree);
@@ -572,7 +576,8 @@ export function App(props: TuiAppProps): React.ReactElement {
           kind: 'notice',
           title: HARNESS_TURN_TITLE,
           lines: harness.lines,
-          tone: 'info',
+          // [[EXT-219]] — muted: technical detail from gaunt-sloth, not the model's voice.
+          tone: 'muted',
         });
       } else {
         push({ kind: 'user', text: userInput });
@@ -769,6 +774,14 @@ export function App(props: TuiAppProps): React.ReactElement {
       // unwinding, and the pump must see the turn's own state settled first.
       setTimeout(() => pumpHarnessNoticesRef.current(), 0);
     });
+  }, [agent]);
+
+  // [[EXT-219]] — the status bar's background count, pushed by the registry on every start and
+  // end. The subscription reports the current count at once, so a command already running when
+  // the App mounts is counted too.
+  useEffect(() => {
+    if (!agent.subscribeBackgroundCount) return;
+    return agent.subscribeBackgroundCount((count) => setBackgroundCount(count));
   }, [agent]);
 
   /**
@@ -2283,6 +2296,7 @@ export function App(props: TuiAppProps): React.ReactElement {
               modelProviderType={props.modelProviderType}
               columns={terminalColumns}
               turnCount={turnCount}
+              backgroundCount={backgroundCount}
               debugHint={debugVisible && !debugFocused}
               approvals={
                 approvals

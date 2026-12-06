@@ -150,6 +150,7 @@ export class BackgroundCommandRegistry {
   private readonly ended = new Map<string, BackgroundCommandEnd>();
   private readonly queue: BackgroundCommandEnd[] = [];
   private readonly listeners = new Set<(end: BackgroundCommandEnd, notified: boolean) => void>();
+  private readonly changeListeners = new Set<() => void>();
 
   /** What this session's surface can do with a command that outlives its call. */
   get mode(): BackgroundCommandMode {
@@ -172,6 +173,7 @@ export class BackgroundCommandRegistry {
     this.live.set(command.handle, command);
     liveRegistries.add(this);
     installExitHook();
+    this.emitChange();
   }
 
   /** A running command by handle. */
@@ -213,6 +215,7 @@ export class BackgroundCommandRegistry {
         /* a listener's failure must never stop a command's end being recorded */
       }
     }
+    this.emitChange();
   }
 
   /** Whether any end is waiting to be delivered to the agent. */
@@ -231,6 +234,37 @@ export class BackgroundCommandRegistry {
     return () => {
       this.listeners.delete(listener);
     };
+  }
+
+  /**
+   * [[EXT-219]] — subscribe to every change in what is running: a command adopted (started
+   * detached, or detached at the detach time) and a command ended (exited, killed, stopped by the
+   * agent, or killed by the session ending or `/clear`). Returns the unsubscribe.
+   *
+   * **A signal, not a payload.** The listener reads {@link running} for the current state, which is
+   * already updated when it is called. `onEnd` stays as it is because a notice needs the end
+   * record; a surface that only shows what is running (the TUI status bar, a command that lists
+   * the running commands) needs to hear starts as well, and `adopt` notified nobody.
+   *
+   * `/clear` and session end need no emit of their own: they kill, and the kill reaches
+   * {@link recordEnd} when the process closes. Until it has closed the command IS still running,
+   * so a count read in between is true, not stale.
+   */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
+
+  private emitChange(): void {
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener();
+      } catch {
+        /* a listener's failure must never stop a command being adopted or its end recorded */
+      }
+    }
   }
 
   /**
