@@ -22,6 +22,7 @@ import type { GthAdvertisedTools, GthRunStats } from '#src/core/types.js';
 import { getProjectDir, stdout } from '#src/utils/systemUtils.js';
 import { ApprovalStopError, approvalStopRows } from '#src/core/shell/approvalStop.js';
 import { displayTermination } from '#src/core/terminationNotice.js';
+import { drainBackgroundCommands, mergeRunStats } from '#src/runtime/backgroundDrain.js';
 import { displayRunEndReport, runEndReport, type GthRunRecap } from '#src/core/runRecap.js';
 import type { GthTerminationReason } from '#src/core/terminationReason.js';
 import {
@@ -317,8 +318,13 @@ export async function runSingleShot(
 
     // Run via Agent Runner (consistent with interactive session)
     const runner = new GthAgentRunner(defaultStatusCallback, resolvers, agentFactory);
+    // [[EXT-217]] — this surface delivers background-command ends as turns of their own, below, so
+    // it declares the unattended mode: long commands detach instead of holding the turn, and one
+    // started without `timeoutMs` is killed at the unattended default.
+    runner.setBackgroundCommandMode?.('unattended');
     let succeeded = true;
     let responseText = '';
+    let earlierTurnStats: GthRunStats[] = [];
     const startedAt = Date.now();
     try {
       await runner.init(command, config, checkpointer.saver, {
@@ -328,6 +334,11 @@ export async function runSingleShot(
         ...(checkpointer.durable ? { threadId: checkpointer.threadId } : {}),
       });
       responseText = await runner.processMessages(messages);
+      // [[EXT-217]] — the run stays open until the agent stops with nothing left running; see
+      // `runtime/backgroundDrain.ts` for what `answer` and the stats then cover.
+      const drained = await drainBackgroundCommands(runner, responseText);
+      responseText = drained.answer;
+      earlierTurnStats = drained.earlierTurnStats;
     } catch (err) {
       succeeded = false;
       // [[TUI-C71]] — §6.2's escalation and §4.2's halt reach a person HERE and nowhere else on
@@ -407,6 +418,8 @@ export async function runSingleShot(
     } catch {
       /* fail-soft: analytics must never affect this run */
     }
+    // [[EXT-217]] — and the turns before the last, when background commands added notice turns.
+    runStats = mergeRunStats(earlierTurnStats, runStats);
 
     // BATCH-32: what this run's agent advertised to the model — `gth eval`'s coverage denominator.
     // Read post-cleanup alongside the stats above, from the snapshot the runner took before it

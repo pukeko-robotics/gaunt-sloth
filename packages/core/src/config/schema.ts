@@ -897,23 +897,29 @@ const autocompactSchema = z.union([
 /**
  * CFG-18 — the per-tool config object carried as a value in the widened `builtInTools` registry.
  * One permissive shape covering every tool: `command` for the fixed dev-command tools
- * (run_tests/run_lint/run_build/run_single_test), the EXT-12 execution knobs for
- * `run_shell_command` (`timeout`/`maxTimeout`/`maxOutputBytes`), `fileSet` for `gth_grep` (GS2-51), and
- * `enabled` for a plain built-in tool.
+ * (run_tests/run_lint/run_build/run_single_test), the execution knobs for
+ * `run_shell_command` (`detachAfter`/`unattendedTimeout`/`maxOutputBytes`), `fileSet` for `gth_grep`
+ * (GS2-51), and `enabled` for a plain built-in tool.
  *
  * CFG-26 — the APPROVAL knobs that used to live here (`allowlist`, `persistAllowlist`, `judge`,
  * `yolo`) moved to the top-level {@link approvalsSchema}. They were fields of the object shared by
  * EVERY built-in tool, which is why a nonsensical `gth_grep: { yolo: true }` validated. Each is now
  * a hard migration error — see `RETIRED_SHELL_TOOL_PAIRS` in {@link findDeprecatedConfigIssues}.
+ *
+ * [[EXT-217]] — `timeout` and `maxTimeout` are gone from this object for the same reason and by the
+ * same mechanism: a `z.object` strips unknown keys, so a config still setting either would parse
+ * clean and silently lose it. `RETIRED_SHELL_TIMEOUT_KEYS` makes each a validation error naming its
+ * replacement instead.
  */
 const builtInToolConfigSchema = z.object({
   enabled: z.boolean().optional(),
   command: z.string().optional(),
-  timeout: z.number().optional(),
-  // EXT-125 — `run_shell_command`: the ceiling on a time budget the MODEL asks for in a call's
-  // `timeoutMs` argument, where `timeout` above is what a call that asks for nothing gets. See
-  // BuiltInToolConfig and getShellMaxTimeoutMs, which never resolves it below `timeout`.
-  maxTimeout: z.number().optional(),
+  // [[EXT-217]] — `run_shell_command`: how long (ms) a command may hold the agent's turn before it
+  // moves to the background. See BuiltInToolConfig and getShellDetachAfterMs.
+  detachAfter: z.number().optional(),
+  // [[EXT-217]] — `run_shell_command`: in an unattended run, the lifetime (ms) of a command started
+  // without `timeoutMs`. See BuiltInToolConfig and getShellUnattendedTimeoutMs.
+  unattendedTimeout: z.number().optional(),
   maxOutputBytes: z.number().optional(),
   // CFG-52 — `gth_gh_read_file`: ceiling on the DECODED file text the GitHub-API file-read tool
   // returns (default 600 KiB). A file read, not captured command output, hence `maxBytes` rather
@@ -1775,6 +1781,33 @@ const RETIRED_SHELL_TOOL_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ],
 ];
 
+/**
+ * [[EXT-217]] — the shell timeout keys retired when a long command began to detach into the
+ * background instead of being killed. `[retired, "what to do now"]`.
+ *
+ * Their own table, and their own message, rather than rows in {@link RETIRED_SHELL_TOOL_PAIRS}:
+ * that table's message says a key is gone "in 2.0", and these went later. There is no automatic
+ * conversion (the 2.0 rule): `timeout` killed a command and `detachAfter` does not, so carrying the
+ * number across would silently change what the user's config means.
+ */
+const RETIRED_SHELL_TIMEOUT_KEYS: ReadonlyArray<readonly [string, string]> = [
+  [
+    'timeout',
+    'Use "detachAfter" for how long a command may hold the agent\'s turn before it moves to the ' +
+      'background (nothing is killed then), and "unattendedTimeout" for the lifetime of a ' +
+      'command in an unattended run such as gth exec.',
+  ],
+  [
+    'maxTimeout',
+    'Remove it: there is no ceiling on the timeoutMs the agent passes any more, because no call ' +
+      'holds the session longer than "detachAfter".',
+  ],
+];
+
+/** Where the shell timeout migration is described; see {@link RETIRED_SHELL_TIMEOUT_KEYS}. */
+const SHELL_TIMEOUT_MIGRATION_HINT =
+  'See the migration notes: https://github.com/pukeko-robotics/gaunt-sloth/blob/main/docs/MIGRATION.md';
+
 /** The `builtInTools` entry the retired approval knobs used to hang off. */
 const SHELL_TOOL_REGISTRY_KEY = 'run_shell_command';
 
@@ -1919,6 +1952,17 @@ function collectRetiredShellToolIssues(
         message:
           `Config property "${retired}" in ${pathPrefix}.${SHELL_TOOL_REGISTRY_KEY} is no longer ` +
           `supported in 2.0. Use ${replacement} instead. ${MIGRATION_HINT}`,
+      });
+    }
+  }
+  for (const [retired, replacement] of RETIRED_SHELL_TIMEOUT_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(shellEntry, retired)) {
+      issues.push({
+        path: `${pathPrefix}.${SHELL_TOOL_REGISTRY_KEY}.${retired}`,
+        message:
+          `Config property "${retired}" in ${pathPrefix}.${SHELL_TOOL_REGISTRY_KEY} has been ` +
+          `removed: a long command now moves to the background instead of being killed. ` +
+          `${replacement} ${SHELL_TIMEOUT_MIGRATION_HINT}`,
       });
     }
   }

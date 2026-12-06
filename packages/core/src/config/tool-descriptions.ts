@@ -128,6 +128,10 @@ export const BUILT_IN_TOOL_ACCESS: Readonly<Record<string, BuiltInToolAccess>> =
   grep: 'read',
   // gsloth built-ins that read file contents in the working folder
   gth_grep: 'read',
+  // [[EXT-217]] — reads what an already-approved background command printed; it runs nothing. Its
+  // sibling `stop_background_command` is deliberately given NO class: it kills processes, and at
+  // `manual` and `write` everything beyond reading (and writing files) comes to the user.
+  read_background_output: 'read',
 };
 
 /** The sentence §4.5 appends at this rung, or `null` when the rung appends nothing (`bypass`). */

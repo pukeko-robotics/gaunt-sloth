@@ -580,7 +580,8 @@ describe('config schema (GS2-1 B1)', () => {
         run_tests: { command: 'npm test' },
         run_shell_command: {
           enabled: true,
-          timeout: 300000,
+          detachAfter: 300000,
+          unattendedTimeout: 900000,
           maxOutputBytes: 200000,
         },
       };
@@ -971,6 +972,54 @@ describe('config schema (GS2-1 B1)', () => {
         expect(findDeprecatedConfigIssues({ builtInTools: { gth_grep: { yolo: true } } })).toEqual(
           []
         );
+      });
+    });
+
+    /**
+     * EXT-217 — `timeout` and `maxTimeout` left the run_shell_command entry when a long command
+     * began to move to the background instead of being killed. Same trap as CFG-26: the shared
+     * per-tool object strips unknown keys, so without the pre-parse reject an old config would
+     * silently lose the key. Each must fail validation NAMING its replacement.
+     */
+    describe('retired run_shell_command timeout keys (EXT-217)', () => {
+      const RETIRED = {
+        timeout: ['"detachAfter"', '"unattendedTimeout"'],
+        maxTimeout: ['no ceiling on the timeoutMs'],
+      } as const;
+
+      for (const [key, replacements] of Object.entries(RETIRED)) {
+        it(`validateRawGthConfig HARD-rejects ${key} at the root, naming its replacement`, () => {
+          const result = validateRawGthConfig({
+            llm: { type: 'openai' },
+            builtInTools: { run_shell_command: { enabled: true, [key]: 300000 } },
+          });
+          expect(result.ok).toBe(false);
+          expect(result.errorMessage).toContain(`builtInTools.run_shell_command.${key}`);
+          for (const replacement of replacements) {
+            expect(result.errorMessage).toContain(replacement);
+          }
+          // Its own wording, not CFG-26's "in 2.0": these keys went after 2.0 shipped.
+          expect(result.errorMessage).not.toContain('no longer supported in 2.0');
+          expect(result.errorMessage).toContain(MIGRATION_DOC_URL);
+        });
+
+        it(`flags ${key} at commands.<cmd>.builtInTools`, () => {
+          const issues = findDeprecatedConfigIssues({
+            llm: { type: 'openai' },
+            commands: { exec: { builtInTools: { run_shell_command: { [key]: 1000 } } } },
+          });
+          expect(issues).toHaveLength(1);
+          expect(issues[0].path).toBe(`commands.exec.builtInTools.run_shell_command.${key}`);
+        });
+      }
+
+      it('accepts the replacement keys and keeps them', () => {
+        const builtInTools = {
+          run_shell_command: { detachAfter: 30000, unattendedTimeout: 900000 },
+        };
+        const result = validateRawGthConfig({ llm: { type: 'openai' }, builtInTools });
+        expect(result.ok).toBe(true);
+        expect(findDeprecatedConfigIssues({ builtInTools })).toEqual([]);
       });
     });
 

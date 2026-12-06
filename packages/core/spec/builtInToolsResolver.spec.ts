@@ -5,8 +5,8 @@ import {
   getGhReadFileMaxBytes,
   GH_READ_FILE_DIFF_DEFAULT_MAX_BYTES,
   getShellMaxOutputBytes,
-  getShellMaxTimeoutMs,
-  getShellTimeoutMs,
+  getShellDetachAfterMs,
+  getShellUnattendedTimeoutMs,
   isBuiltInToolEntryEnabled,
   isGhReadFileDiffToolEnabled,
   isGhReadFileToolEnabled,
@@ -14,8 +14,8 @@ import {
   normalizeBuiltInTools,
   GH_READ_FILE_DEFAULT_MAX_BYTES,
   SHELL_DEFAULT_MAX_OUTPUT_BYTES,
-  SHELL_DEFAULT_MAX_TIMEOUT_MS,
-  SHELL_DEFAULT_TIMEOUT_MS,
+  SHELL_DEFAULT_DETACH_AFTER_MS,
+  SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS,
   type GthConfig,
 } from '#src/config.js';
 
@@ -35,7 +35,7 @@ describe('normalizeBuiltInTools', () => {
   });
 
   it('passes the object (registry) form through unchanged', () => {
-    const registry = { run_shell_command: { timeout: 5000 }, gth_checklist: false };
+    const registry = { run_shell_command: { detachAfter: 5000 }, gth_checklist: false };
     expect(normalizeBuiltInTools(registry)).toBe(registry);
   });
 
@@ -80,13 +80,13 @@ describe('getEffectiveDevToolsConfig (builtInTools → resolved GthDevToolsConfi
   });
 
   it('an object entry WITHOUT enabled still defaults ON in code (enabled ?? default)', () => {
-    const config: Cfg = { builtInTools: { run_shell_command: { timeout: 5000 } } };
+    const config: Cfg = { builtInTools: { run_shell_command: { detachAfter: 5000 } } };
     const resolved = getEffectiveDevToolsConfig(config, 'code');
     expect(isShellToolEnabled(resolved, 'code')).toBe(true);
-    expect(getShellTimeoutMs(resolved)).toBe(5000);
+    expect(getShellDetachAfterMs(resolved)).toBe(5000);
   });
 
-  it('round-trips the full shell EXECUTION config (timeout/maxTimeout/maxOutputBytes) through the accessors', () => {
+  it('round-trips the full shell EXECUTION config (detachAfter/unattendedTimeout/maxOutputBytes) through the accessors', () => {
     // CFG-26 — the approval knobs (allowlist/persistAllowlist/judge/yolo) no longer live on this
     // entry; they moved to the top-level `approvals` block (see approvalsConfig.spec.ts). What is
     // left here is execution-only, and that is the whole point of the split.
@@ -94,22 +94,21 @@ describe('getEffectiveDevToolsConfig (builtInTools → resolved GthDevToolsConfi
       builtInTools: {
         run_shell_command: {
           enabled: true,
-          timeout: 300000,
-          maxTimeout: 900000,
+          detachAfter: 300000,
+          unattendedTimeout: 900000,
           maxOutputBytes: 200000,
         },
       },
     };
     const resolved = getEffectiveDevToolsConfig(config, 'code');
     expect(isShellToolEnabled(resolved, 'code')).toBe(true);
-    expect(getShellTimeoutMs(resolved)).toBe(300000);
-    // EXT-125 — the ceiling on a model-requested budget is reachable from the same registry entry.
-    expect(getShellMaxTimeoutMs(resolved)).toBe(900000);
+    expect(getShellDetachAfterMs(resolved)).toBe(300000);
+    expect(getShellUnattendedTimeoutMs(resolved)).toBe(900000);
     expect(getShellMaxOutputBytes(resolved)).toBe(200000);
     expect(resolved?.shell).toEqual({
       enabled: true,
-      timeout: 300000,
-      maxTimeout: 900000,
+      detachAfter: 300000,
+      unattendedTimeout: 900000,
       maxOutputBytes: 200000,
     });
   });
@@ -145,8 +144,8 @@ describe('getEffectiveDevToolsConfig (builtInTools → resolved GthDevToolsConfi
     // Downstream the absent-config default still turns the shell ON in code.
     expect(isShellToolEnabled(undefined, 'code')).toBe(true);
     // …with default timeout / output budget.
-    expect(getShellTimeoutMs(undefined)).toBe(SHELL_DEFAULT_TIMEOUT_MS);
-    expect(getShellMaxTimeoutMs(undefined)).toBe(SHELL_DEFAULT_MAX_TIMEOUT_MS);
+    expect(getShellDetachAfterMs(undefined)).toBe(SHELL_DEFAULT_DETACH_AFTER_MS);
+    expect(getShellUnattendedTimeoutMs(undefined)).toBe(SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS);
     expect(getShellMaxOutputBytes(undefined)).toBe(SHELL_DEFAULT_MAX_OUTPUT_BYTES);
   });
 

@@ -420,10 +420,10 @@
                   "command": {
                     "type": "string"
                   },
-                  "timeout": {
+                  "detachAfter": {
                     "type": "number"
                   },
-                  "maxTimeout": {
+                  "unattendedTimeout": {
                     "type": "number"
                   },
                   "maxOutputBytes": {
@@ -818,10 +818,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -1152,10 +1152,10 @@
                               "command": {
                                 "type": "string"
                               },
-                              "timeout": {
+                              "detachAfter": {
                                 "type": "number"
                               },
-                              "maxTimeout": {
+                              "unattendedTimeout": {
                                 "type": "number"
                               },
                               "maxOutputBytes": {
@@ -1313,10 +1313,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -1638,10 +1638,10 @@
                               "command": {
                                 "type": "string"
                               },
-                              "timeout": {
+                              "detachAfter": {
                                 "type": "number"
                               },
-                              "maxTimeout": {
+                              "unattendedTimeout": {
                                 "type": "number"
                               },
                               "maxOutputBytes": {
@@ -1790,10 +1790,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -2089,10 +2089,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -2388,10 +2388,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -2687,10 +2687,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {
@@ -2986,10 +2986,10 @@
                           "command": {
                             "type": "string"
                           },
-                          "timeout": {
+                          "detachAfter": {
                             "type": "number"
                           },
-                          "maxTimeout": {
+                          "unattendedTimeout": {
                             "type": "number"
                           },
                           "maxOutputBytes": {

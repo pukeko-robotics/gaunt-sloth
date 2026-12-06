@@ -25,6 +25,7 @@ import {
   type ToolAnnotationHint,
 } from '#src/config.js';
 import { BaseCheckpointSaver } from '@langchain/langgraph';
+import type { HumanMessage } from '@langchain/core/messages';
 import {
   AgentResolvers,
   AgentStreamEvent,
@@ -186,6 +187,14 @@ import {
   quotaCooldownWaitMessage,
   readQuotaRetryHint,
 } from '#src/core/quotaCooldown.js';
+import {
+  BackgroundCommandRegistry,
+  buildHarnessNoticeMessage,
+  isHarnessNoticeMessage,
+  runWithBackgroundCommands,
+  type BackgroundCommandEnd,
+  type BackgroundCommandMode,
+} from '#src/core/shell/backgroundCommands.js';
 
 /**
  * GS2-48 — how many trailing messages of the in-flight turn to hand the crash handler as the
@@ -258,6 +267,22 @@ function shellJustification(args: Record<string, unknown> | undefined): string |
 function shellApprovalEntryFor(command: string): ShellApprovalEntry | undefined {
   if (classifyCommand(command, normalizeCommand) === null) return undefined;
   return shellGrantEntry(command);
+}
+
+/**
+ * [[EXT-217]] — a turn's messages without the harness notices.
+ *
+ * **A harness notice rides the human role but is not the user**, and the rater's record of what the
+ * user said (§5.1's last-5 window, and the alignment check fed from it) must never contain one. The
+ * notice carries a background command's output, which is untrusted text: let it in, and a line in
+ * a build log reaches the approvals gate as the user's own instruction — the injection Andrew's
+ * ruling on EXT-217 forbids. For the same reason a turn made only of notices does not END a
+ * negotiation: §5 ends one when the human is reached, and a notice reaches nobody.
+ *
+ * Keyed on the out-of-band marker, never on the text (see `HARNESS_NOTICE_KWARG`).
+ */
+function userAuthoredMessages(messages: readonly Message[]): Message[] {
+  return messages.filter((message) => !isHarnessNoticeMessage(message));
 }
 
 /**
@@ -377,6 +402,13 @@ export class GthAgentRunner {
   private config: GthConfig | null = null;
   private runConfig: RunnableConfig | null = null;
   private agentFactory: GthAgentFactory;
+  /**
+   * [[EXT-217]] — this session's background shell commands. One per runner, entered as the ambient
+   * registry around agent initialisation (when the shell toolkit is built), killed in
+   * {@link cleanup} and {@link clearConversation}. Starts in the `unavailable` mode; a surface that
+   * can deliver a harness notice declares so through {@link setBackgroundCommandMode}.
+   */
+  private readonly backgroundCommands = new BackgroundCommandRegistry();
   /**
    * Consumer hook invoked when a run suspends on a tool-approval interrupt (e.g. the opt-in
    * `run_shell_command` confirmation). Set via {@link setToolApprovalCallback}; when unset the
@@ -663,6 +695,42 @@ export class GthAgentRunner {
    */
   public setNegotiationDisplay(display: NegotiationDisplay | null): void {
     this.negotiationDisplay = display;
+  }
+
+  /**
+   * [[EXT-217]] — **a surface declaring what it can do with a command that outlives its call.**
+   *
+   * `interactive` (the TUI, the readline session) and `unattended` (`runSingleShot`) are surfaces
+   * that deliver a harness notice when a background command ends, each in its own way. A surface
+   * that declares nothing stays `unavailable`: nothing detaches and `background: true` is refused,
+   * so forgetting fails safe — the same opt-in shape as {@link setNegotiationDisplay}. ACP and the
+   * AG-UI server declare nothing on purpose: their turns are started by the client, so neither has
+   * a way to put a notice in front of the agent once its turn has ended.
+   *
+   * Read at call time by the shell toolkit, so it may be declared before or after {@link init}.
+   */
+  public setBackgroundCommandMode(mode: BackgroundCommandMode): void {
+    this.backgroundCommands.setMode(mode);
+  }
+
+  /**
+   * [[EXT-217]] — the session's background-command registry, for a surface that delivers notices:
+   * it subscribes to ends, asks whether anything is running, and waits for activity.
+   */
+  public getBackgroundCommands(): BackgroundCommandRegistry {
+    return this.backgroundCommands;
+  }
+
+  /**
+   * [[EXT-217]] — take every queued background-command end as ONE harness-notice message, or
+   * `null` when none is queued. The surface runs it as a turn of its own (or, on the readline
+   * session, ahead of the user's next message). See `buildHarnessNoticeMessage` for why the notice
+   * is a labelled human-role message rather than a system or tool message.
+   */
+  public takeHarnessNotice(): { message: HumanMessage; ends: BackgroundCommandEnd[] } | null {
+    if (!this.backgroundCommands.hasNotices()) return null;
+    const ends = this.backgroundCommands.takeNotices();
+    return { message: buildHarnessNoticeMessage(ends), ends };
   }
 
   /**
@@ -1255,9 +1323,12 @@ export class GthAgentRunner {
 
     // Initialize the agent
     debugLog('Initializing agent...');
-    await this.agent.init(command, configIn, checkpointSaver, {
-      displayCommand: options?.displayCommand,
-    });
+    const agent = this.agent;
+    await runWithBackgroundCommands(this.backgroundCommands, () =>
+      agent.init(command, configIn, checkpointSaver, {
+        displayCommand: options?.displayCommand,
+      })
+    );
 
     debugLog('Agent initialization complete');
   }
@@ -1307,12 +1378,15 @@ export class GthAgentRunner {
     // standing from the previous one and clears BOTH bounds. The turn's own messages then enter
     // §5.1's last-5 window, which is what makes "just the last two" reach the rater at all — the
     // reply that narrows what the agent proposes is worthless to the gate if only the agent hears it.
-    this.endNegotiation();
+    //
+    // [[EXT-217]] — a harness notice is NOT the human being reached: see `userAuthoredMessages`.
+    const fromUser = userAuthoredMessages(messages);
+    if (fromUser.length > 0) this.endNegotiation();
     // [[TUI-C69]] §5.4 — and the tone hints go with it. The ids matter only while the results
     // carrying them are on screen; the previous turn's are spent, and an id that outlived its turn
     // could only ever mis-tone a later row.
     this.clearRaterClarifications();
-    this.negotiation.noteUserMessages(humanMessageTexts(messages));
+    this.negotiation.noteUserMessages(humanMessageTexts(fromUser));
 
     debugLog('Processing messages...');
     debugLogObject('Input Messages', messages);
@@ -3542,12 +3616,15 @@ export class GthAgentRunner {
     // standing from the previous one and clears BOTH bounds. The turn's own messages then enter
     // §5.1's last-5 window, which is what makes "just the last two" reach the rater at all — the
     // reply that narrows what the agent proposes is worthless to the gate if only the agent hears it.
-    this.endNegotiation();
+    //
+    // [[EXT-217]] — a harness notice is NOT the human being reached: see `userAuthoredMessages`.
+    const fromUser = userAuthoredMessages(messages);
+    if (fromUser.length > 0) this.endNegotiation();
     // [[TUI-C69]] §5.4 — and the tone hints go with it. The ids matter only while the results
     // carrying them are on screen; the previous turn's are spent, and an id that outlived its turn
     // could only ever mis-tone a later row.
     this.clearRaterClarifications();
-    this.negotiation.noteUserMessages(humanMessageTexts(messages));
+    this.negotiation.noteUserMessages(humanMessageTexts(fromUser));
     debugLog('Processing messages (event stream)...');
     debugLogObject('Input Messages', messages);
     this.turnsInFlight++;
@@ -4132,6 +4209,12 @@ export class GthAgentRunner {
    * resume a cleared conversation — and it is tracked on [[EXT-109]] rather than settled here.
    */
   public clearConversation(): void {
+    // [[EXT-217]] — "nothing outlives the session" covers clearing it too: a background command
+    // belongs to the conversation that started it, and its notice would land in one the user has
+    // just asked to start fresh. Not awaited — `/clear` is synchronous on every surface — but the
+    // kill itself is synchronous; only waiting for the processes to close is not. Deliberately NOT
+    // in `rotateThread`/`resetThread`: that is the per-turn rotation on ACP and AG-UI.
+    void this.backgroundCommands.closeAll();
     this.rotateThread();
     // The one call `ApprovalCaptureLog.clear()` was written for ([[TUI-C27]]).
     this.approvalCaptures.clear();
@@ -4361,6 +4444,11 @@ export class GthAgentRunner {
 
   async cleanup(): Promise<void> {
     debugLog('Cleaning up GthAgentRunner...');
+    // [[EXT-217]] — nothing outlives the session: every background command's whole process tree is
+    // killed here, on every surface's session end (`taskkill /T /F` on Windows), and the process
+    // exit hook in `backgroundCommands.ts` is the backstop for an exit that never gets here. First,
+    // so a teardown step below that throws cannot leave a command running.
+    await this.backgroundCommands.closeAll();
     // GS2-16: snapshot the agent's run stats BEFORE nulling it, so a post-cleanup reader
     // (runSingleShot records history after calling cleanup) still gets this turn's analytics.
     this.lastRunStats = this.captureRunStats();

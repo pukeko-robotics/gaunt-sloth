@@ -31,8 +31,8 @@ import { isAccessClassGrantedAtRung } from '#src/config/tool-descriptions.js';
  * discriminated union so the registry can carry every tool's shape:
  * - the fixed dev-command tools (`run_tests`/`run_lint`/`run_build`/`run_single_test`) read
  *   {@link command} — the shell command to run; its presence enables the tool;
- * - `run_shell_command` reads the EXT-9/12 execution knobs ({@link enabled}/{@link timeout}/
- *   {@link maxTimeout}/{@link maxOutputBytes});
+ * - `run_shell_command` reads the EXT-9/12 execution knobs ({@link enabled}/{@link detachAfter}/
+ *   {@link unattendedTimeout}/{@link maxOutputBytes});
  * - `gth_grep` reads {@link fileSet} (GS2-51) — which corpus to search;
  * - a plain built-in tool (`gth_checklist`, `gth_web_fetch`, …) reads {@link enabled} (or is
  *   toggled with a bare boolean in the registry).
@@ -52,15 +52,19 @@ export interface BuiltInToolConfig {
   enabled?: boolean;
   /** The shell command for a fixed dev-command tool (`run_tests`/`run_lint`/`run_build`/`run_single_test`). */
   command?: string;
-  /** `run_shell_command`: per-command wall-clock timeout (ms). See {@link SHELL_DEFAULT_TIMEOUT_MS}. */
-  timeout?: number;
   /**
-   * `run_shell_command` (EXT-125): the CEILING, in ms, on a time budget the MODEL asks for in a
-   * tool call's `timeoutMs` argument. {@link timeout} is what a call gets when it asks for nothing;
-   * this is the most it may ask for. See {@link SHELL_DEFAULT_MAX_TIMEOUT_MS} and
-   * {@link getShellMaxTimeoutMs}, which spells out how the two interact.
+   * `run_shell_command` and the fixed `run_*` tools (EXT-217): how long, in ms, a command may hold
+   * the agent's turn. A command still running at this point moves to the background and the agent
+   * gets its turn back; nothing is killed. See {@link SHELL_DEFAULT_DETACH_AFTER_MS} and
+   * {@link getShellDetachAfterMs}.
    */
-  maxTimeout?: number;
+  detachAfter?: number;
+  /**
+   * `run_shell_command` and the fixed `run_*` tools (EXT-217): in an unattended run (`gth exec`,
+   * `ask`, eval, batch), the lifetime in ms of a command the agent started without `timeoutMs`.
+   * See {@link SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS} and {@link getShellUnattendedTimeoutMs}.
+   */
+  unattendedTimeout?: number;
   /** `run_shell_command`: captured-output byte budget. See {@link SHELL_DEFAULT_MAX_OUTPUT_BYTES}. */
   maxOutputBytes?: number;
   /**
@@ -122,7 +126,7 @@ export interface BuiltInToolConfig {
  * { "builtInTools": {
  *     "gth_checklist": true,
  *     "gth_web_fetch": true,
- *     "run_shell_command": { "timeout": 300000 }
+ *     "run_shell_command": { "detachAfter": 300000 }
  * } }
  * ```
  * Turn the (code-mode default-on) shell OFF: `{ "builtInTools": { "run_shell_command": false } }`.
@@ -417,16 +421,20 @@ export interface GthDevToolsConfig {
    *
    * The object form also tunes the EXT-9 Tier-1 hardening applied to every run
    * (these have safe defaults so bare `shell: true` is already hardened):
-   * - `timeout`: per-command wall-clock limit in MILLISECONDS before the child
-   *   (and its process group) is killed. Default {@link SHELL_DEFAULT_TIMEOUT_MS}.
-   * - `maxTimeout`: the CEILING in MILLISECONDS on a budget the MODEL asks for in a call's
-   *   `timeoutMs` argument (EXT-125). Default {@link SHELL_DEFAULT_MAX_TIMEOUT_MS}; resolved by
-   *   {@link getShellMaxTimeoutMs}, which is what keeps a model from granting itself an unbounded
-   *   wait. A call asking for more than the ceiling is refused WITHOUT running.
+   * - `detachAfter`: how long in MILLISECONDS a command may hold the agent's turn (EXT-217).
+   *   A command still running then moves to the background and the agent gets its turn back.
+   *   Default {@link SHELL_DEFAULT_DETACH_AFTER_MS}. It kills nothing, except on a surface that
+   *   cannot run background commands, where it is the kill time.
+   * - `unattendedTimeout`: the lifetime in MILLISECONDS of a command started without `timeoutMs`
+   *   in an unattended run (EXT-217). Default {@link SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS}.
    * - `maxOutputBytes`: byte budget for the captured output returned to the model
    *   (head + tail window; the middle is dropped and the full output spilled to a
    *   temp file). Default {@link SHELL_DEFAULT_MAX_OUTPUT_BYTES}. Live terminal
    *   streaming is never capped.
+   *
+   * The model's own `timeoutMs` argument kills the command when it runs out and has no ceiling: no
+   * call holds the session longer than `detachAfter`, so a long budget no longer costs the session
+   * anything.
    *
    * A hardcoded hardline blocklist of catastrophic commands (rm -rf /, mkfs, dd
    * to a block device, fork bomb, …) is refused even under
@@ -434,8 +442,7 @@ export interface GthDevToolsConfig {
    *
    * On-disk (CFG-18) these live on the `run_shell_command` entry of `builtInTools`, e.g.
    * `{ "builtInTools": { "run_shell_command": true } }` or
-   * `{ "builtInTools": { "run_shell_command": { "timeout": 300000, "maxOutputBytes": 200000 } } }`.
-   * Since EXT-125 the same entry also carries `maxTimeout`.
+   * `{ "builtInTools": { "run_shell_command": { "detachAfter": 300000, "maxOutputBytes": 200000 } } }`.
    *
    * CFG-26 — the approval knobs that used to live here (`allowlist`, `persistAllowlist`,
    * `judge`, `yolo`) moved to the top-level `approvals` block ({@link ApprovalsConfig}); read
@@ -445,33 +452,34 @@ export interface GthDevToolsConfig {
     | boolean
     | {
         enabled?: boolean;
-        timeout?: number;
-        maxTimeout?: number;
+        detachAfter?: number;
+        unattendedTimeout?: number;
         maxOutputBytes?: number;
       };
 }
 
 /**
- * Default per-command shell timeout (ms) when {@link GthDevToolsConfig.shell}
- * does not specify one. ~120s suits typical build/test/git steps without
- * hanging the agent forever on a stuck command.
+ * [[EXT-217]] — default time (ms) a command may hold the agent's turn before it moves to the
+ * background, when {@link GthDevToolsConfig.shell} does not set `detachAfter`. Two minutes covers
+ * typical build/test/git steps, so most commands still answer in the same turn they were called.
+ *
+ * **Config only, never a tool argument** (Andrew's ruling): the agent controls the process through
+ * `timeoutMs`, the user controls how long one call may hold the session through this. Handing both
+ * numbers to the agent would recreate the confusion the split removes.
  */
-export const SHELL_DEFAULT_TIMEOUT_MS = 120_000;
+export const SHELL_DEFAULT_DETACH_AFTER_MS = 120_000;
 
 /**
- * EXT-125 — default CEILING (ms) on a time budget the MODEL asks for in a shell tool call's
- * `timeoutMs` argument, when {@link GthDevToolsConfig.shell} does not set `maxTimeout`.
+ * [[EXT-217]] — default lifetime (ms) of a command started without `timeoutMs` in an UNATTENDED run
+ * (`gth exec`, `ask`, eval, batch), when {@link GthDevToolsConfig.shell} does not set
+ * `unattendedTimeout`.
  *
- * Ten minutes, because the longest thing a repo's own dev commands plausibly need is a full test
- * suite, and `run_tests` is the likeliest of them to want that. Five times the
- * {@link SHELL_DEFAULT_TIMEOUT_MS} default gives that room while still bounding a stuck command at
- * an interval a human notices.
- *
- * **The ceiling matters more than the default does.** The default is what a call gets for asking
- * nothing and is easy to raise in config for one project; the ceiling is the only thing standing
- * between a model and an unbounded wait, so it is the number to argue about.
+ * An unattended run stays open while background commands run, so a command that never exits — a
+ * dev server, a watch process — would otherwise hold the run open forever. Ten minutes is the
+ * number Andrew kept from the old ceiling. An explicit `timeoutMs` is honoured as given, past this
+ * too; the interactive TUI applies no such default, because the user is there to stop what runs.
  */
-export const SHELL_DEFAULT_MAX_TIMEOUT_MS = 600_000;
+export const SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS = 600_000;
 
 /**
  * Default byte budget for shell output captured into the ToolMessage returned to
@@ -488,8 +496,8 @@ export const SHELL_DEFAULT_MAX_OUTPUT_BYTES = 100_000;
  * EXT-12 / CFG-18 — default-resolution is `enabled ?? default`. An EXPLICIT `enabled` always wins
  * (a bare boolean, or the object form's `enabled`), so `shell: false` / `{ enabled: false }` remains
  * a hard escape hatch that fully disables the tool. When `enabled` is ABSENT — whether `shell` is
- * undefined OR an object that omits `enabled` (e.g. `{ timeout: 300000 }`, i.e. a
- * `{ "run_shell_command": { "timeout": 300000 } }` registry entry) — the per-mode default applies:
+ * undefined OR an object that omits `enabled` (e.g. `{ detachAfter: 300000 }`, i.e. a
+ * `{ "run_shell_command": { "detachAfter": 300000 } }` registry entry) — the per-mode default applies:
  * ON in `code` mode (still gated — the per-command approval interrupt is wired separately and is NOT
  * bypassed by this), OFF everywhere else (`exec`, `ask --write`, …). This is the CFG-18 change from
  * the old `enabled === true` object semantics: configuring the shell no longer silently turns it off.
@@ -511,49 +519,32 @@ export function isShellToolEnabled(
   return command === 'code';
 }
 
-/**
- * Resolve the per-command shell timeout (ms) from config, falling back to
- * {@link SHELL_DEFAULT_TIMEOUT_MS}. Only the object form can override it; a bare
- * `shell: true` uses the default. Non-positive / non-finite values are ignored.
- */
-export function getShellTimeoutMs(devTools: GthDevToolsConfig | undefined): number {
-  const shell = devTools?.shell;
-  if (shell && typeof shell === 'object' && typeof shell.timeout === 'number') {
-    if (Number.isFinite(shell.timeout) && shell.timeout > 0) return shell.timeout;
-  }
-  return SHELL_DEFAULT_TIMEOUT_MS;
+/** A positive finite number from config, or `undefined` for anything else. */
+function positiveMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /**
- * EXT-125 — resolve the CEILING (ms) on a time budget a shell tool call may ask for in its
- * `timeoutMs` argument. Only the object form can override it; non-positive / non-finite values are
- * ignored, exactly as {@link getShellTimeoutMs} treats `timeout`.
- *
- * **Never below {@link getShellTimeoutMs}, and that clamp is the point.** The budget a call gets
- * for asking nothing is already granted to every command, so a ceiling under it would mean a model
- * asking for a legal-looking number got LESS time than staying silent would have given it, and its
- * repair move would be to stop naming a budget — the opposite of what the argument exists for. The
- * rule is therefore: **naming a budget can never leave a call worse off than not naming one.**
- *
- * The case that reads oddly and is nonetheless correct: `{ "maxTimeout": 60000 }` with no
- * `timeout` resolves to 120000, not 60000. The user has already granted every command 120 s by
- * leaving the default in place; a 60 s ceiling on top of that forbids nothing. A user who means
- * "no command may run longer than a minute" sets `timeout` as well, and then the ceiling holds at
- * 60000 because the max of the two is 60000. A user who means "the model may not raise the budget
- * at all" sets `maxTimeout` equal to `timeout`.
- *
- * **What this guarantees is the safety property the argument needs:** the ceiling is a function of
- * CONFIG alone — the larger of the user's explicit ceiling and the budget the user already grants
- * by default — and never of anything the model sent. So no sequence of tool calls can widen it, and
- * a model cannot grant itself wall-clock the user had not already granted every command.
+ * [[EXT-217]] — resolve the detach time (ms): how long a command may hold the agent's turn. Falls
+ * back to {@link SHELL_DEFAULT_DETACH_AFTER_MS}; only the object form can set it, and a
+ * non-positive or non-finite value is ignored.
  */
-export function getShellMaxTimeoutMs(devTools: GthDevToolsConfig | undefined): number {
+export function getShellDetachAfterMs(devTools: GthDevToolsConfig | undefined): number {
   const shell = devTools?.shell;
-  let ceiling = SHELL_DEFAULT_MAX_TIMEOUT_MS;
-  if (shell && typeof shell === 'object' && typeof shell.maxTimeout === 'number') {
-    if (Number.isFinite(shell.maxTimeout) && shell.maxTimeout > 0) ceiling = shell.maxTimeout;
-  }
-  return Math.max(ceiling, getShellTimeoutMs(devTools));
+  const configured = shell && typeof shell === 'object' ? positiveMs(shell.detachAfter) : undefined;
+  return configured ?? SHELL_DEFAULT_DETACH_AFTER_MS;
+}
+
+/**
+ * [[EXT-217]] — resolve the unattended-run lifetime (ms) of a command started without `timeoutMs`.
+ * Falls back to {@link SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS}; only the object form can set it, and a
+ * non-positive or non-finite value is ignored.
+ */
+export function getShellUnattendedTimeoutMs(devTools: GthDevToolsConfig | undefined): number {
+  const shell = devTools?.shell;
+  const configured =
+    shell && typeof shell === 'object' ? positiveMs(shell.unattendedTimeout) : undefined;
+  return configured ?? SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS;
 }
 
 /**
@@ -601,8 +592,8 @@ function devToolsConfigFromRegistry(
     } else if (entry && typeof entry === 'object') {
       resolved.shell = {
         enabled: entry.enabled,
-        timeout: entry.timeout,
-        maxTimeout: entry.maxTimeout,
+        detachAfter: entry.detachAfter,
+        unattendedTimeout: entry.unattendedTimeout,
         maxOutputBytes: entry.maxOutputBytes,
       };
     }

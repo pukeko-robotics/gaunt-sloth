@@ -114,15 +114,15 @@
           "kind": "object"
         },
         {
+          "name": "SHELL_DEFAULT_DETACH_AFTER_MS",
+          "kind": "number"
+        },
+        {
           "name": "SHELL_DEFAULT_MAX_OUTPUT_BYTES",
           "kind": "number"
         },
         {
-          "name": "SHELL_DEFAULT_MAX_TIMEOUT_MS",
-          "kind": "number"
-        },
-        {
-          "name": "SHELL_DEFAULT_TIMEOUT_MS",
+          "name": "SHELL_DEFAULT_UNATTENDED_TIMEOUT_MS",
           "kind": "number"
         },
         {
@@ -202,15 +202,15 @@
           "kind": "function"
         },
         {
+          "name": "getShellDetachAfterMs",
+          "kind": "function"
+        },
+        {
           "name": "getShellMaxOutputBytes",
           "kind": "function"
         },
         {
-          "name": "getShellMaxTimeoutMs",
-          "kind": "function"
-        },
-        {
-          "name": "getShellTimeoutMs",
+          "name": "getShellUnattendedTimeoutMs",
           "kind": "function"
         },
         {

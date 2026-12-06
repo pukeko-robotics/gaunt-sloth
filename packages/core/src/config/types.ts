@@ -284,7 +284,7 @@ export interface GthConfig {
    * (`false`), or configure ({@link @gaunt-sloth/core!config/shell-policy.BuiltInToolConfig | BuiltInToolConfig}) each tool. CFG-18 folded the former
    * per-command `devTools` (the `run_*` commands + `run_shell_command`'s EXT-9/10/12 config) into
    * this single registry: e.g. `{ "run_tests": { "command": "npm test" }, "run_shell_command": {
-   * "timeout": 300000 } }`. Settable at the root or per command (`commands.<command>.builtInTools`);
+   * "detachAfter": 300000 } }`. Settable at the root or per command (`commands.<command>.builtInTools`);
    * a per-command value replaces the top-level one.
    */
   builtInTools?: BuiltInToolsSetting;
