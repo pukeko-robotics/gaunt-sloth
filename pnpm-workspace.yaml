@@ -21,7 +21,7 @@ packages:
 # silences that peer check, and langchain 1.6.7 on core 1.4.1 turns a rejected tool call into a
 # HumanMessage, so the approval gate runs the command the human refused.
 overrides:
-  '@langchain/core': ^1.5.1
+  '@langchain/core': ^1.5.2
 
   # OPS-120 — there is deliberately NO `minimatch` override. The tree holds two minimatch lines:
   # 11.x for eslint and typescript-eslint, which carries the ReDoS fixes, and 10.x for typedoc,
