@@ -555,14 +555,22 @@ describe('GS2-117: a checkpoint write that fails mid-run does not change what th
   );
 
   /**
-   * Test 7's checked-in guard. The measured drift from writing the mirror ahead of the durable path
-   * was exactly this row: the input `HumanMessage` write gained an `id` that LangGraph stamps onto
-   * the message object in place after it hands the write over without awaiting it. The row must
-   * carry what it carried before the mirror existed — no id. The input carries no id of its own,
-   * because a fixed id would hide the effect.
+   * Test 7's checked-in guard, on the row where writing the mirror ahead of the durable path once
+   * showed up: the input `HumanMessage` write.
+   *
+   * **The expected id changed with LangGraph, not with us.** Up to 1.7.5 the messages reducer
+   * stamped the id onto the message in place after the write was handed over, so the durable row
+   * carried no id and an id there meant the write had been serialized late. From 1.7.6
+   * (langgraphjs #3412) LangGraph stamps the id itself before it hands the write over, so the row
+   * now carries it whatever the ordering.
+   *
+   * **What it still guards** is the property the ordering protects: the input row on disk carries
+   * the same id the rest of the thread knows that message by, so a replay, resume or fork that reads
+   * the row agrees with the state the graph went on with. The input carries no id of its own, so the
+   * id in the row can only have come from LangGraph.
    */
   it(
-    'persists the input HumanMessage write WITHOUT an id — the durable write is serialized before LangGraph stamps one',
+    'persists the input HumanMessage write WITH the id LangGraph stamped — the same id the rest of the thread holds',
     async () => {
       const saver = openSaver();
       const runner = await makeRunner({
@@ -580,17 +588,26 @@ describe('GS2-117: a checkpoint write that fails mid-run does not change what th
         .prepare(`SELECT value FROM checkpoint_writes WHERE channel = 'messages'`)
         .all() as { value: Uint8Array }[];
       audit.close();
-      // The input write is the one `messages` write holding the human turn ALONE; every later
-      // `messages` write carries the whole list, by which point the reducer has stamped the id.
-      const inputWrites = rows
-        .map((row) => new TextDecoder().decode(row.value))
-        .filter((text) => {
-          const value = JSON.parse(text) as { id?: string[] }[];
-          return value.length === 1 && value[0].id?.includes('HumanMessage') === true;
-        });
-      // The control for the assertion below: the row exists, so "no id" is not "no row".
+      type SerializedMessage = { id?: string[]; kwargs?: { id?: unknown; content?: unknown } };
+      const decoded = rows.map(
+        (row) => JSON.parse(new TextDecoder().decode(row.value)) as SerializedMessage[]
+      );
+      const isHuman = (message: SerializedMessage) =>
+        message.id?.includes('HumanMessage') === true &&
+        message.kwargs?.content === 'look up the code';
+      // The input write is the one `messages` write holding the human turn ALONE.
+      const inputWrites = decoded.filter((value) => value.length === 1 && isHuman(value[0]));
+      // The control for the assertions below: the row exists, so a missing id is not a missing row.
       expect(inputWrites).toHaveLength(1);
-      expect(inputWrites[0]).not.toMatch(/"id":"/);
+      const inputId = inputWrites[0][0].kwargs?.id;
+      expect(inputId).toEqual(expect.any(String));
+      // Every other write that carries the same human turn carries it under the same id.
+      const laterIds = decoded
+        .filter((value) => value !== inputWrites[0])
+        .flatMap((value) => value.filter(isHuman).map((message) => message.kwargs?.id));
+      // Non-empty, so the comparison below cannot pass by having nothing to compare.
+      expect(laterIds.length).toBeGreaterThan(0);
+      expect(laterIds.every((id) => id === inputId)).toBe(true);
     },
     REAL_AGENT_TIMEOUT_MS
   );
