@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Box, Text, useApp, useInput } from 'ink';
+import { Box, Text, useApp, useInput, type Key } from 'ink';
 import { SelectCancelledError } from '#src/tui/selectCancelled.js';
 import { useSizedStdout, useTerminalSize } from '#src/tui/useTerminalSize.js';
 import { isCtrlKey, isTypedText, typedText } from '#src/tui/keyGuards.js';
@@ -111,6 +111,7 @@ export function SelectList({
   onCancel,
   viewportRows,
   filterable = true,
+  onActionKey,
 }: {
   title: string;
   items: SelectItem[];
@@ -139,6 +140,17 @@ export function SelectList({
    * cancels on the first press and printable keys are ignored.
    */
   filterable?: boolean;
+  /**
+   * [[EXT-220]] — extra keys that act on the highlighted row, read BEFORE the list's own handling
+   * (after Ctrl+C, which stays an unconditional abort). Called with the key and the highlighted
+   * row's absolute index into `items` (`-1` when no row is shown); return `true` to consume the key.
+   *
+   * **Only for a list with `filterable={false}`.** With a filter on, a letter claimed here could
+   * never be typed into it, and Delete — which the list otherwise reads, with Backspace, as
+   * "erase the last filter character" — would mean two things at once. `BackgroundList` is the
+   * caller this exists for, and its docblock carries why that list has no filter.
+   */
+  onActionKey?: (input: string, key: Key, index: number) => boolean;
 }): React.ReactElement {
   // CFG-20 — the active type-to-filter query. Empty = show everything.
   const [filter, setFilter] = useState('');
@@ -183,6 +195,7 @@ export function SelectList({
       onCancel?.();
       return;
     }
+    if (onActionKey?.(input, key, count > 0 ? filteredIndices[cursor] : -1)) return;
     if (key.return) {
       // Only confirm when the filtered set is non-empty (nothing to pick under a no-match filter).
       if (count > 0) onSelect(filteredIndices[cursor]);

@@ -98,6 +98,15 @@ import {
 } from '@gaunt-sloth/core/history/conversationRef.js';
 import { ApprovalsPicker } from '#src/tui/components/ApprovalsPicker.js';
 import { ResumePicker, resumeCancelledNotice } from '#src/tui/components/ResumePicker.js';
+import { BackgroundList } from '#src/tui/components/BackgroundList.js';
+import {
+  backgroundListNotice,
+  backgroundOutputNotice,
+  hasBackgroundEntries,
+  stopBackgroundCommandAsUser,
+  type BackgroundAction,
+} from '@gaunt-sloth/agent/modules/backgroundSlash.js';
+import type { SlashCommandNotice } from '@gaunt-sloth/agent/modules/slashCommands.js';
 import type { CommandNoticeTone } from '#src/tui/components/CommandNotice.js';
 import { TerminalSizeProvider, useTerminalSize } from '#src/tui/useTerminalSize.js';
 import { findMatches, scrollOffsetForLine, stepMatch } from '#src/tui/debugSearch.js';
@@ -281,6 +290,13 @@ export function App(props: TuiAppProps): React.ReactElement {
   // it owns the keyboard while mounted. The list is the snapshot taken when the picker opened; a
   // landed resume replaces the screen, so the picker is closed before the choice is applied.
   const [resumePicker, setResumePicker] = useState<ConversationSummary[] | null>(null);
+  // [[EXT-220]] — whether the bare-`/background` list is open. Transient chrome on the same terms
+  // as the two pickers above; the rows are the list's own, read live from the registry. The ref is
+  // for `pumpHarnessNotices`, which holds back the harness turn a stop would start until the list
+  // closes (see `BackgroundList`).
+  const [backgroundListOpen, setBackgroundListOpen] = useState(false);
+  const backgroundListOpenRef = useRef(false);
+  const backgroundRegistry = agent.getBackgroundCommands?.();
   // Whether to show the post-`/clear` "history cleared" banner. Hidden again the moment the next
   // user turn starts so it doesn't linger above a fresh conversation.
   const [clearedBanner, setClearedBanner] = useState(false);
@@ -750,14 +766,24 @@ export function App(props: TuiAppProps): React.ReactElement {
    * the session (Andrew's ruling: "run the tests in the background and tell me" has to actually
    * tell the user without them typing first).
    *
-   * Called on every end, after every turn, and after a `/compact` or `/resume` settles. While a
-   * turn, a compaction or a resume is in flight it does nothing: the end stays queued in the
+   * Called on every end, after every turn, after a `/compact` or `/resume` settles, and when the
+   * `/background` list closes. While a turn, a compaction or a resume is in flight, or that list
+   * is open, it does nothing: the end stays queued in the
    * runner, and the call at the end of that work delivers it — so each end is delivered exactly
    * once, all ends queued together going out as one turn. Read through a ref so the subscription
    * and the timers always reach the current closure.
    */
   const pumpHarnessNotices = () => {
-    if (runningRef.current || compactingRef.current || resumingRef.current) return;
+    if (
+      runningRef.current ||
+      compactingRef.current ||
+      resumingRef.current ||
+      // [[EXT-220]] — a stop from the open `/background` list queues a notice like any end the
+      // agent did not ask for; it waits for the list to close, which pumps, so the agent's answer
+      // does not stream in under the list and several stops go out as one turn.
+      backgroundListOpenRef.current
+    )
+      return;
     const turn = agent.takeHarnessTurn?.();
     if (!turn) return;
     void runTurn(`${HARNESS_TURN_TITLE}\n${turn.lines.join('\n')}`, turn);
@@ -1074,6 +1100,55 @@ export function App(props: TuiAppProps): React.ReactElement {
   // been left behind: with no Ink tree there is nothing to arrow through, and the printed ids
   // remain the only way in on that surface — so `resumableConversationsNotice` stays its list
   // builder, and no picker wording is allowed to leak into it (pinned by a spec).
+  /** [[EXT-220]] — commit one `/background` notice to the transcript. */
+  const commitBackgroundNotice = (notice: SlashCommandNotice): void =>
+    push({
+      kind: 'notice',
+      title: notice.title,
+      lines: notice.lines,
+      tone: notice.tone ?? 'info',
+    });
+  /** [[EXT-220]] — show one command's output; the list's view keys and `/background output`. */
+  const viewBackgroundOutput = (handle: string): void =>
+    commitBackgroundNotice(backgroundOutputNotice(agent.getBackgroundCommands?.(), handle));
+  /** [[EXT-220]] — stop one command as the user; the list's stop keys and `/background stop`. */
+  const stopBackgroundCommand = (handle: string): void => {
+    void stopBackgroundCommandAsUser(agent.getBackgroundCommands?.(), handle).then(
+      commitBackgroundNotice
+    );
+  };
+  /** [[EXT-220]] — close the list, then deliver whatever ended while it was open. */
+  const closeBackgroundList = (): void => {
+    backgroundListOpenRef.current = false;
+    setBackgroundListOpen(false);
+    setTimeout(() => pumpHarnessNoticesRef.current(), 0);
+  };
+
+  /**
+   * [[EXT-220]] — fulfil `/background`. Bare, it opens the interactive list — unless there is
+   * nothing to list, when it commits the notice that says so rather than opening an empty list
+   * (`ResumePicker`'s rule). `list`, `output` and `stop` commit the shared notices readline prints.
+   */
+  const applyBackground = (action: BackgroundAction): void => {
+    const registry = agent.getBackgroundCommands?.();
+    if ('open' in action) {
+      if (!hasBackgroundEntries(registry)) {
+        commitBackgroundNotice(backgroundListNotice(registry));
+        return;
+      }
+      backgroundListOpenRef.current = true;
+      setBackgroundListOpen(true);
+      return;
+    }
+    if ('list' in action) commitBackgroundNotice(backgroundListNotice(registry));
+    else if ('output' in action) viewBackgroundOutput(action.output);
+    else stopBackgroundCommand(action.stop);
+  };
+  const applyBackgroundRef = useRef(applyBackground);
+  useLayoutEffect(() => {
+    applyBackgroundRef.current = applyBackground;
+  });
+
   const applyResume = useCallback(
     async (id?: ConversationRef | number): Promise<void> => {
       const commit = (notice: { title: string; lines: string[]; tone?: CommandNoticeTone }) =>
@@ -1541,6 +1616,10 @@ export function App(props: TuiAppProps): React.ReactElement {
         if (result.resume) {
           void applyResume(result.resume.id);
         }
+        // [[EXT-220]] — `/background`: through a ref, so this handler needs no new dependency.
+        if (result.background) {
+          applyBackgroundRef.current(result.background);
+        }
         if (result.toggleDebug) {
           setDebugVisible((v) => {
             const next = !v;
@@ -1641,7 +1720,13 @@ export function App(props: TuiAppProps): React.ReactElement {
     // can be started under it and the ladder would fall to rung 3 and exit anyway. Naming it here
     // is what keeps that answer from depending on which rung happens to catch it.
     if (isCtrlKey(input, key, 'c')) {
-      if (pendingAttack || pendingApproval || approvalsPicker || resumePicker) {
+      if (
+        pendingAttack ||
+        pendingApproval ||
+        approvalsPicker ||
+        resumePicker ||
+        backgroundListOpen
+      ) {
         quit();
         return;
       }
@@ -1778,7 +1863,7 @@ export function App(props: TuiAppProps): React.ReactElement {
     // does. <SelectList> is a useInput subscriber too and Ink runs every subscriber, so without
     // this the arrow keys would also scroll the transcript and Esc would both cancel the picker and
     // jump to the newest output. Returning here leaves the picker the only claimant.
-    if (approvalsPicker || resumePicker) return;
+    if (approvalsPicker || resumePicker || backgroundListOpen) return;
 
     // TUI-C94, REL-27 — while either slash menu owns the keyboard, `Esc` is the prompt's: it closes
     // the menu and leaves the turn running. A second `Esc`, with the menu gone, stops the turn.
@@ -2269,6 +2354,23 @@ export function App(props: TuiAppProps): React.ReactElement {
                 }}
               />
             ) : null}
+            {/* [[EXT-220]] — the bare-`/background` list, in the same dock slot and on the same
+          terms as the two pickers above. It can be opened mid-turn, so a tool approval or an attack
+          halt arriving while it is up takes the slot and the keyboard, and the list comes back once
+          that is answered. */}
+            {backgroundListOpen &&
+            !approvalsPicker &&
+            !resumePicker &&
+            !pendingApproval &&
+            !pendingAttack &&
+            backgroundRegistry ? (
+              <BackgroundList
+                registry={backgroundRegistry}
+                onView={viewBackgroundOutput}
+                onStop={stopBackgroundCommand}
+                onClose={closeBackgroundList}
+              />
+            ) : null}
             {/* TUI-C91 — the dock opens on air: a blank row, then its opening rule, so the rule
           separates the controls from the conversation instead of reading as the top edge of the
           status bar. It belongs to the DOCK rather than to the tail of the viewport — at the tail
@@ -2315,7 +2417,8 @@ export function App(props: TuiAppProps): React.ReactElement {
             !pendingApproval &&
             !pendingAttack &&
             !approvalsPicker &&
-            !resumePicker ? (
+            !resumePicker &&
+            !backgroundListOpen ? (
               // TUI-C90 — the input line gets a row of air on each side, so the thing the user is
               // typing into reads as its own block rather than as the next line of the status bar.
               // Both rows are INSIDE the conditional: the prompt stands down for the approval

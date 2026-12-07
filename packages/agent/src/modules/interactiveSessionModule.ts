@@ -65,6 +65,11 @@ import {
   type ResumeTarget,
 } from '#src/modules/sessionResume.js';
 import {
+  backgroundListNotice,
+  backgroundOutputNotice,
+  stopBackgroundCommandAsUser,
+} from '#src/modules/backgroundSlash.js';
+import {
   createInterface,
   error,
   exit,
@@ -447,6 +452,9 @@ export async function createInteractiveSession(
     runner.setBackgroundCommandMode?.('interactive');
     runner.getBackgroundCommands?.().onEnd((end, notified) => {
       if (!notified) return;
+      // [[EXT-220]] — a stop the user made with `/background` is reported by that command's own
+      // notice; the line below would print the same fact a second time under it.
+      if (end.outcome.kind === 'stopped' && end.outcome.by === 'user') return;
       displayInfo(
         `\nBackground command ended: ${describeBackgroundEnd(end)} ` +
           'The agent will see it with your next message.'
@@ -1039,6 +1047,18 @@ export async function createInteractiveSession(
                   printNotice(resumeFailedNotice(err instanceof Error ? err.message : String(err)));
                 }
               }
+            }
+          } else if (result.background) {
+            // [[EXT-220]] — `/background`, through the helpers the TUI uses. This surface has no
+            // picker, so the bare form prints the list, as `/background list` does.
+            const action = result.background;
+            const backgroundRegistry = runner.getBackgroundCommands?.();
+            if ('open' in action || 'list' in action) {
+              printNotice(backgroundListNotice(backgroundRegistry));
+            } else if ('output' in action) {
+              printNotice(backgroundOutputNotice(backgroundRegistry, action.output));
+            } else {
+              printNotice(await stopBackgroundCommandAsUser(backgroundRegistry, action.stop));
             }
           } else if (
             result.clearTranscript ||

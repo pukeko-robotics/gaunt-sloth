@@ -51,6 +51,7 @@ import {
   parseConversationRef,
   type ConversationRef,
 } from '@gaunt-sloth/core/history/conversationRef.js';
+import { parseBackgroundArgs, type BackgroundAction } from '#src/modules/backgroundSlash.js';
 
 /**
  * TUI-C63 — one advertised key binding: the keys as the user's keyboard spells them, and what
@@ -563,6 +564,13 @@ export interface SlashCommandResult {
    * (GS2-106) — and is resolved to a row by the resume seam, not here.
    */
   resume?: { id?: ConversationRef };
+  /**
+   * [[EXT-220]] — a request from `/background` about the session's background commands, already
+   * parsed. Takes the `/compact` route: the command cannot reach the registry, so the surface
+   * fulfils it through the shared helpers in `backgroundSlash.ts`. `{ open }` is the bare form —
+   * the TUI opens its interactive list, readline prints the list.
+   */
+  background?: BackgroundAction;
   /** When true, the component quits the app (runs `onExit`). */
   exit?: boolean;
 }
@@ -1937,6 +1945,18 @@ export function createCommandRegistry(): SlashCommand[] {
           };
         }
         return { resume: { id } };
+      },
+    },
+    {
+      name: 'background',
+      // One line, for the reason `/autocompact` gives: the menu has no viewport.
+      description: 'List, show or stop background commands (/background [list|output|stop <id>])',
+      // Available mid-turn: stopping a runaway dev server is most wanted while the agent works.
+      // It touches only commands already approved and running, never the turn or the thread.
+      availableDuringRun: true,
+      run: (_ctx, args) => {
+        const parsed = parseBackgroundArgs(args);
+        return 'title' in parsed ? { notice: parsed } : { background: parsed };
       },
     },
     {

@@ -29,6 +29,7 @@ import {
   type BackgroundCommandMode,
   type BackgroundCommandOutcome,
   type BackgroundCommandRegistry,
+  type BackgroundStopper,
   type ShellKillCause,
 } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 import {
@@ -646,9 +647,11 @@ export default class GthDevToolkit extends BaseToolkit {
       const foreground = new OutputBuffer(maxOutputBytes);
       // [[EXT-217]] — after the detach: what the agent has not yet read, bounded the same way.
       let unread = new OutputBuffer(maxOutputBytes);
+      // [[EXT-220]] — the user's view: all of it, never consumed; see `peekOutput`.
+      const everything = new OutputBuffer(maxOutputBytes);
       let killedBy: ShellKillCause | undefined;
       /** Who ended a background command on purpose: the agent's stop, or the session's end. */
-      let endedBy: 'agent' | 'session' | undefined;
+      let endedBy: BackgroundStopper | 'session' | undefined;
       let handle = '';
       let killTimer: NodeJS.Timeout | undefined;
       let graceTimer: NodeJS.Timeout | undefined;
@@ -699,11 +702,15 @@ export default class GthDevToolkit extends BaseToolkit {
           case 'killed':
             return body + '\n\n' + buildShellKillNotice(command, outcome.cause);
           case 'stopped':
-            return (
-              body +
-              `\n\nCommand '${command}' was stopped by your stop_background_command call. It did ` +
-              'not finish and has no exit code.'
-            );
+            // [[EXT-220]] — a user's stop says so: the agent never asked for it, and reading
+            // "your call" it would believe it had.
+            return outcome.by === 'user'
+              ? body +
+                  `\n\nCommand '${command}' was stopped by the user from the /background ` +
+                  'command, not by you. It did not finish and has no exit code.'
+              : body +
+                  `\n\nCommand '${command}' was stopped by your stop_background_command call. ` +
+                  'It did not finish and has no exit code.';
         }
       };
 
@@ -720,8 +727,9 @@ export default class GthDevToolkit extends BaseToolkit {
           body: renderEnd(outcome),
         };
         // Exactly one report per end: a harness notice unless the agent stopped it (its stop call
-        // reports it) or the session ended (nobody is left to tell).
-        registry?.recordEnd(end, endedBy === undefined);
+        // reports it) or the session ended (nobody is left to tell). [[EXT-220]] — a user's stop
+        // has no tool call to carry it, so it is a notice like an exit nobody asked for.
+        registry?.recordEnd(end, endedBy === undefined || endedBy === 'user');
         onStopped?.(end);
         markClosed();
       };
@@ -739,9 +747,11 @@ export default class GthDevToolkit extends BaseToolkit {
           unread = new OutputBuffer(maxOutputBytes);
           return { running: phase === 'background', body: commandBody(command, captured.text) };
         },
-        stop: () => {
+        // The capped text alone: the COMMAND_OUTPUT fence is framing for the model, not the user.
+        peekOutput: () => everything.finalize().text,
+        stop: (by: BackgroundStopper = 'agent') => {
           if (phase !== 'background') return Promise.resolve(null);
-          endedBy = 'agent';
+          endedBy = by;
           return new Promise<BackgroundCommandEnd | null>((resolveStop) => {
             const wait = setTimeout(() => resolveStop(null), STOP_CLOSE_WAIT_MS);
             wait.unref?.();
@@ -749,7 +759,7 @@ export default class GthDevToolkit extends BaseToolkit {
               clearTimeout(wait);
               resolveStop(end);
             };
-            // SIGKILL at once, no SIGTERM grace: the agent asked for it to end, and nobody reads
+            // SIGKILL at once, no SIGTERM grace: someone asked for it to end, and nobody reads
             // what a graceful shutdown would print (the precedent is 99c14185's stopped eval run).
             killProcessGroup(child, 'SIGKILL');
           });
@@ -774,6 +784,10 @@ export default class GthDevToolkit extends BaseToolkit {
         phase = 'background';
         handle = registry.nextHandle();
         const captured = foreground.finalize();
+        // [[EXT-220]] — the user's view starts with what the command wrote before it detached.
+        // Seeded here rather than fed from spawn so a command that never detaches holds one copy
+        // of its output, not two.
+        everything.append(foreground.getFull());
         registry.adopt(control);
         emitToolOutput({
           toolCallId,
@@ -804,6 +818,7 @@ export default class GthDevToolkit extends BaseToolkit {
           foreground.append(chunk);
         } else if (phase === 'background') {
           unread.append(chunk);
+          everything.append(chunk);
         }
       };
       child.stdout?.on('data', onData);
@@ -813,8 +828,8 @@ export default class GthDevToolkit extends BaseToolkit {
         if (phase === 'done') return;
         if (phase === 'background') {
           finishBackground(
-            endedBy === 'agent'
-              ? { kind: 'stopped' }
+            endedBy === 'agent' || endedBy === 'user'
+              ? { kind: 'stopped', by: endedBy }
               : killedBy
                 ? { kind: 'killed', cause: killedBy }
                 : { kind: 'exited', exitCode: code }

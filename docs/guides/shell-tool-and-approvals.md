@@ -489,7 +489,9 @@ returns the output so far and a handle such as `bg-1`, and the agent gets its tu
 command keeps running. When it ends, gaunt-sloth sends the agent a labelled harness notice with the
 command's output, so the agent never has to wait or poll. In the TUI, if the agent had already
 stopped, the notice starts a new turn and you see it arrive. The agent can check on a running
-command with `read_background_output` and end it with `stop_background_command`.
+command with `read_background_output` and end it with `stop_background_command`. You can do the
+same with `/background` in an interactive session: list the commands, show one's output, or stop
+one (see [Slash commands](interactive-sessions.md#slash-commands)).
 
 The agent decides how long a command lives. Each of these tools takes `background: true`, which
 starts a command in the background at once (a dev server, a watcher), and `timeoutMs`, which kills

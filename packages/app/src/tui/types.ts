@@ -35,6 +35,7 @@ import type { ResumeResolution, ResumeTarget } from '@gaunt-sloth/agent/modules/
 import type { ConversationSummary } from '@gaunt-sloth/core/history/historyStore.js';
 import type { HistoryAvailability } from '@gaunt-sloth/core/history/historySlashProps.js';
 import type { MouseSubscribe } from '#src/tui/useMouse.js';
+import type { BackgroundCommandRegistry } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 
 /**
  * One in-flight tool-approval request bridged from the runner into the mounted `<App>`
@@ -151,6 +152,13 @@ export interface TuiAgent {
    * the status bar then never shows the segment.
    */
   subscribeBackgroundCount?(listener: (count: number) => void): () => void;
+  /**
+   * [[EXT-220]] — the session's background-command registry, for `/background`: the App lists,
+   * shows and stops commands through the shared helpers in `backgroundSlash.ts`, which take the
+   * registry itself. Optional so the fixture agent (no runner) may omit it; `/background` then says
+   * the session cannot run background commands.
+   */
+  getBackgroundCommands?(): BackgroundCommandRegistry | undefined;
   /**
    * The user asked for this conversation to be forgotten: `/clear`, which by itself only empties
    * the on-screen transcript. The agent drops everything that is state of the conversation being

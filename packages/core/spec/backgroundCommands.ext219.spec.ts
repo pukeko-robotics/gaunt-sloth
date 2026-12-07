@@ -39,6 +39,7 @@ function fakeCommand(registry: BackgroundCommandRegistry, handle: string) {
     startedAt: 0,
     isRunning: () => running,
     readOutput: () => ({ running, body: '' }),
+    peekOutput: () => '',
     stop: async () => null,
     killNow: () => finish(false),
     closed: () => closed,

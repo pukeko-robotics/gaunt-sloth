@@ -109,6 +109,15 @@ there opens a searchable command menu. A few worth knowing:
   `/approvals trust jira readOnlyHint` leaves that server's `openWorldHint` disbelieved. Session
   only. Untrusting makes those tools read as more dangerous than when you approved them, so your
   saved approvals for that server are withdrawn at their next call — the command tells you so
+- `/background` — the shell commands running in the background (see
+  [Long commands run in the background](shell-tool-and-approvals.md#long-commands-run-in-the-background)).
+  `/background list` shows each one's handle, how long it has run and its command, and the last few
+  that ended with how they ended; `/background output <handle>` shows what one has written so far;
+  `/background stop <handle>` stops it and its whole process tree, and the agent is told you
+  stopped it. In the full-screen TUI, `/background` alone opens the list: arrow keys to move, Enter,
+  `v` or `o` to show the highlighted command's output, Delete or `x` to stop it, Esc to close. Typing
+  does not filter the list. On the plain terminal surface it prints the list. Works while the agent
+  is working
 - `/mouse` — turn mouse reporting on or off (`/mouse off` to get text selection back)
 - `/debug-dump` — write a diagnostic archive for a bug report (see [debug-dump](../debug-dump.md))
 - `/exit` (or `/quit`) — leave the session
@@ -246,7 +255,7 @@ untouched, and it comes back with the cursor where you left it once the command 
 after `/approvals`, which takes over the screen with its own picker while it runs.
 
 It works mid-turn as well, with the same rule as a typed command — the ones that are safe while the
-agent is working (`/approvals`, `/verbose`, `/debug`, `/model`, `/status`, `/autocompact`, …) run, and `/clear`,
+agent is working (`/approvals`, `/background`, `/verbose`, `/debug`, `/model`, `/status`, `/autocompact`, …) run, and `/clear`,
 `/compact`, `/help`, `/exit` and `/quit` ask you to wait for the turn to finish. Closing the menu
 never stops the reply: with the menu open, `Esc` only closes it. Press `Esc` again once it is gone
 to stop the turn.

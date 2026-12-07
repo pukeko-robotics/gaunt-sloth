@@ -800,6 +800,10 @@ async function runTuiSession(
       subscribeBackgroundCount(listener) {
         return subscribeBackgroundCountFor(runner.getBackgroundCommands?.(), listener);
       },
+      // [[EXT-220]] — `/background`. Optional-called for the same reason as the two above.
+      getBackgroundCommands() {
+        return runner.getBackgroundCommands?.();
+      },
       takeHarnessTurn() {
         const notice = runner.takeHarnessNotice?.() ?? null;
         if (!notice) return null;

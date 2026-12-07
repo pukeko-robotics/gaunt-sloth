@@ -247,6 +247,28 @@ unambiguous meaning — and there is no per-prompt "turn the gate down from here
 - **Close the picker before applying the choice.** A landed resume replaces the screen and re-keys
   the transcript, and the open list is a snapshot of the conversations as they were before it.
 
+## `/background` — the list of background commands (DL-9 keyboard-first, DL-4 transparency)
+
+- **A live list on the Ink surface, a printed list off it.** A bare `/background` opens
+  `BackgroundList` in the TUI; the readline session prints what `/background list` prints. Both
+  surfaces fulfil every subcommand through the one set of notice builders in `backgroundSlash.ts`.
+- **Action keys act on the highlighted row without closing the list.** Enter, `v` or `o` commit the
+  command's output to the transcript; Delete or `x` stop it; Esc closes. The hint line under the
+  rows names every key. The list stays open after a view or a stop, so a person can look and then
+  stop without reopening anything.
+- **No type-to-filter.** The list is short enough for the arrows, every letter is free to be an
+  action key, and Delete stays unambiguous. The Mac key labelled "delete" sends Backspace, which does
+  nothing here, so it can never stop a command by surprise; `x` is the stop key every keyboard has.
+  If the list ever needs a filter, `/` starts one, as in less or vim.
+- **Rows never move or vanish while the list is open (DL-3).** A stopped or ended command stays in
+  its row with its end reason, and a command started meanwhile is appended, so the cursor stays on
+  the command the user was on. The running time ticks once a second rather than freezing.
+- **Never open an empty list (DL-1).** With nothing running and nothing recently ended, the TUI
+  commits the same notice the plain surface prints.
+- **A stop the user makes is told to the agent as theirs (DL-4).** The harness notice says the user
+  stopped it from `/background`; while the list is open that notice waits, and it starts the agent's
+  turn once the list closes.
+
 ## The resumed-conversation banner (DL-4 transparency)
 
 - **A stored path is named by what it is, never by a preposition of place.** The banner reports the
@@ -878,7 +900,7 @@ their config has a problem.
     with the menu gone, stops the turn. `Esc` is the advertised way out of the menu, and a way out
     of a menu that also discards the work in flight is not one a user can press safely.
 - **`Ctrl+C`** — on the TUI, one key with three meanings, resolved most-local-first: a **modal state**
-  (attack banner, pending approval, either picker — `/approvals` and bare `/resume`) leaves, because
+  (attack banner, pending approval, a picker — `/approvals`, bare `/resume` or bare `/background`) leaves, because
   that is what those screens promise, the prompt is unmounted under them so there is no typed
   message to scrap, and where one of them halted a run it is blocked on an answer nobody is at the
   keyboard to give; else a **typed

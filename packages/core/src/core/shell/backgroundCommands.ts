@@ -66,8 +66,16 @@ export type ShellKillCause =
 export type BackgroundCommandOutcome =
   | { kind: 'exited'; exitCode: number | null }
   | { kind: 'killed'; cause: ShellKillCause }
-  | { kind: 'stopped' }
+  /**
+   * Stopped on purpose. `by` says who asked: the agent through `stop_background_command`, or
+   * ([[EXT-220]]) the user through `/background`. The two are reported to the agent differently —
+   * see {@link BackgroundCommand.stop}.
+   */
+  | { kind: 'stopped'; by: BackgroundStopper }
   | { kind: 'failed'; message: string };
+
+/** [[EXT-220]] — who stopped a background command on purpose. */
+export type BackgroundStopper = 'agent' | 'user';
 
 /** One background command's end, as reported to the agent. */
 export interface BackgroundCommandEnd {
@@ -96,14 +104,46 @@ export interface BackgroundCommand {
   readonly startedAt: number;
   /** Whether the process is still running. */
   isRunning(): boolean;
-  /** The output since the last read (capped, with spillover), and whether it is still running. */
+  /**
+   * The AGENT's read: the output since the agent's last read (capped, with spillover), and whether
+   * it is still running. **It consumes** — the next read, and the end the agent is told about, start
+   * after it — so nothing but the agent's own `read_background_output` may call it.
+   */
   readOutput(): { running: boolean; body: string };
   /**
-   * The agent's stop: kill the whole process tree at once and resolve with the end once the process
+   * [[EXT-220]] — the USER's view: everything the command has written since it started, capped
+   * with the same head-and-tail window and spillover as {@link readOutput} (the same
+   * `OutputBuffer` class at the same `maxOutputBytes`), so a huge output cannot flood a transcript.
+   * The text alone, without the `<COMMAND_OUTPUT>` fence the agent's reads carry: that fence is
+   * framing for a model, and a person reading it in a transcript gains nothing from it.
+   *
+   * **It never consumes.** `/background output` must not take text away from the agent: a peek
+   * through {@link readOutput} would empty the agent's unread buffer, so its next
+   * `read_background_output` and the end it is eventually told about would both silently miss
+   * what the user looked at. The cap is shared; the read is not.
+   *
+   * Works after the command has ended too, for as long as the registry keeps it in
+   * {@link BackgroundCommandRegistry.entries}. A view of a truncated output writes a fresh spill
+   * file each time it is asked for, as the agent's capped reads do.
+   */
+  peekOutput(): string;
+  /**
+   * Stop on purpose: kill the whole process tree at once and resolve with the end once the process
    * has closed. Resolves `null` when the command had already ended, or when it has not closed
    * within the toolkit's bounded wait (the end is then still recorded when it does close).
+   *
+   * `by` (default `'agent'`) decides how the agent hears about it. **The kill is the same either
+   * way**; the report is not, because the agent's own stop is answered by its tool call and a
+   * user's stop has no tool call to carry it:
+   *
+   * - `'agent'` — the end is NOT queued as a harness notice; the `stop_background_command` result
+   *   is the report, and its wording says the agent's call stopped it.
+   * - `'user'` ([[EXT-220]]) — the end IS queued as a harness notice, like an exit nobody asked
+   *   for, and its wording says the user stopped it from `/background`. Telling the agent "your
+   *   stop_background_command call" stopped a command it never asked to stop would be false, and
+   *   not telling it at all would leave an agent that was waiting on the command waiting forever.
    */
-  stop(): Promise<BackgroundCommandEnd | null>;
+  stop(by?: BackgroundStopper): Promise<BackgroundCommandEnd | null>;
   /**
    * The session's kill: SIGKILL the whole tree synchronously. Synchronous because the last place it
    * runs is a `process.on('exit')` hook, where nothing asynchronous completes.
@@ -115,6 +155,22 @@ export interface BackgroundCommand {
 
 /** How long a session-end teardown waits for killed processes to close before moving on. */
 const CLOSE_WAIT_MS = 3_000;
+
+/**
+ * [[EXT-220]] — how many ended commands the registry keeps for `/background` to list and show.
+ * Bounded because each one holds its output view (up to `OutputBuffer`'s in-memory ceiling); a
+ * session that starts commands all day must not keep every one of them.
+ */
+export const RECENTLY_ENDED_LIMIT = 10;
+
+/**
+ * [[EXT-220]] — one command as `/background` sees it: the command, and its end once it has ended.
+ */
+export interface BackgroundCommandEntry {
+  command: BackgroundCommand;
+  /** Absent while it runs. */
+  end?: BackgroundCommandEnd;
+}
 
 /**
  * Registries with at least one running command, for the process-exit backstop. One process hook
@@ -148,6 +204,10 @@ export class BackgroundCommandRegistry {
   private sequence = 0;
   private readonly live = new Map<string, BackgroundCommand>();
   private readonly ended = new Map<string, BackgroundCommandEnd>();
+  /** [[EXT-220]] — the last {@link RECENTLY_ENDED_LIMIT} ended commands, oldest first. */
+  private readonly recentlyEnded: Required<BackgroundCommandEntry>[] = [];
+  /** [[EXT-220]] — handles `/clear` or session end killed, kept out of {@link recentlyEnded}. */
+  private readonly forgotten = new Set<string>();
   private readonly queue: BackgroundCommandEnd[] = [];
   private readonly listeners = new Set<(end: BackgroundCommandEnd, notified: boolean) => void>();
   private readonly changeListeners = new Set<() => void>();
@@ -192,6 +252,36 @@ export class BackgroundCommandRegistry {
   }
 
   /**
+   * [[EXT-220]] — every command `/background` can list: the recently ended ones and the running
+   * ones, in the order they were started (oldest first), each ended one with its end.
+   *
+   * **The registry keeps the ended ones, not the list component**, so the subcommands, the empty
+   * check and the TUI list all read one source. Two exclusions, both deliberate:
+   *
+   * - only the last {@link RECENTLY_ENDED_LIMIT} ended commands are kept, because each holds its
+   *   output view;
+   * - commands killed by `/clear` or session end ({@link closeAll}) are dropped: they belonged to
+   *   the conversation being forgotten, and listing them would bring it back.
+   *
+   * The order is the start order (handles are issued in sequence and adopted at once), so a command
+   * ending never moves its row: a list built from this keeps its cursor on the same command.
+   */
+  entries(): BackgroundCommandEntry[] {
+    const all: BackgroundCommandEntry[] = [
+      ...this.recentlyEnded,
+      ...[...this.live.values()].map((command) => ({ command })),
+    ];
+    return all.sort((a, b) => handleSequence(a.command.handle) - handleSequence(b.command.handle));
+  }
+
+  /** [[EXT-220]] — one entry by handle, running or recently ended. */
+  entry(handle: string): BackgroundCommandEntry | undefined {
+    const running = this.live.get(handle);
+    if (running) return { command: running };
+    return this.recentlyEnded.find((entry) => entry.command.handle === handle);
+  }
+
+  /**
    * Record a command's end. `notify` queues it as a harness notice.
    *
    * **Exactly one report per end, and the toolkit decides which channel carries it.** A command
@@ -202,8 +292,13 @@ export class BackgroundCommandRegistry {
    * killed because the session ended is reported to nobody: there is no one left to tell.
    */
   recordEnd(end: BackgroundCommandEnd, notify: boolean): void {
+    const command = this.live.get(end.handle);
     this.live.delete(end.handle);
     this.ended.set(end.handle, end);
+    if (command && !this.forgotten.has(end.handle)) {
+      this.recentlyEnded.push({ command, end });
+      if (this.recentlyEnded.length > RECENTLY_ENDED_LIMIT) this.recentlyEnded.shift();
+    }
     if (this.live.size === 0) liveRegistries.delete(this);
     if (notify) this.queue.push(end);
     // Listeners hear every end, notified or not: an unattended run waiting for its last command
@@ -292,6 +387,9 @@ export class BackgroundCommandRegistry {
    */
   async closeAll(): Promise<void> {
     const commands = this.running();
+    // [[EXT-220]] — what `/background` lists forgets this conversation's commands too.
+    for (const command of commands) this.forgotten.add(command.handle);
+    this.recentlyEnded.splice(0, this.recentlyEnded.length);
     this.killAllNow();
     this.queue.splice(0, this.queue.length);
     if (commands.length === 0) return;
@@ -318,6 +416,12 @@ export class BackgroundCommandRegistry {
       }
     }
   }
+}
+
+/** The `N` of a `bg-N` handle, for start-order sorting; anything else sorts last. */
+function handleSequence(handle: string): number {
+  const match = /^bg-(\d+)$/.exec(handle);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 const ambient = new AsyncLocalStorage<BackgroundCommandRegistry>();
@@ -409,7 +513,9 @@ export function describeBackgroundEnd(end: BackgroundCommandEnd): string {
       return `${who} was killed after ${after}: ${cause}.`;
     }
     case 'stopped':
-      return `${who} was stopped after ${after}.`;
+      return end.outcome.by === 'user'
+        ? `${who} was stopped by you after ${after}.`
+        : `${who} was stopped after ${after}.`;
     case 'failed':
       return `${who} failed after ${after}: ${end.outcome.message}`;
   }
