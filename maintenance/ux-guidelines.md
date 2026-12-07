@@ -266,8 +266,9 @@ unambiguous meaning — and there is no per-prompt "turn the gate down from here
 - **Never open an empty list (DL-1).** With nothing running and nothing recently ended, the TUI
   commits the same notice the plain surface prints.
 - **A stop the user makes is told to the agent as theirs (DL-4).** The harness notice says the user
-  stopped it from `/background`; while the list is open that notice waits, and it starts the agent's
-  turn once the list closes.
+  stopped it from `/background`. While the list is open every background-command end waits — a
+  stop made from the list and an exit nobody asked for alike — and they start one agent turn once
+  the list closes.
 
 ## The resumed-conversation banner (DL-4 transparency)
 

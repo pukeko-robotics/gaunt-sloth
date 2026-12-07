@@ -292,8 +292,8 @@ export function App(props: TuiAppProps): React.ReactElement {
   const [resumePicker, setResumePicker] = useState<ConversationSummary[] | null>(null);
   // [[EXT-220]] — whether the bare-`/background` list is open. Transient chrome on the same terms
   // as the two pickers above; the rows are the list's own, read live from the registry. The ref is
-  // for `pumpHarnessNotices`, which holds back the harness turn a stop would start until the list
-  // closes (see `BackgroundList`).
+  // for `pumpHarnessNotices`, which holds back the harness turn any background-command end would
+  // start until the list closes (see `BackgroundList`).
   const [backgroundListOpen, setBackgroundListOpen] = useState(false);
   const backgroundListOpenRef = useRef(false);
   const backgroundRegistry = agent.getBackgroundCommands?.();
@@ -778,9 +778,9 @@ export function App(props: TuiAppProps): React.ReactElement {
       runningRef.current ||
       compactingRef.current ||
       resumingRef.current ||
-      // [[EXT-220]] — a stop from the open `/background` list queues a notice like any end the
-      // agent did not ask for; it waits for the list to close, which pumps, so the agent's answer
-      // does not stream in under the list and several stops go out as one turn.
+      // [[EXT-220]] — ANY end waits while the `/background` list is open (a stop made from it, and
+      // an exit nobody asked for alike); closing the list pumps. So the agent's answer does not
+      // stream in under the list, and several ends go out as one turn.
       backgroundListOpenRef.current
     )
       return;

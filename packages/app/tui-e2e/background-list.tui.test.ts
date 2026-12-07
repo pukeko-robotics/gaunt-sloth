@@ -19,7 +19,8 @@ settleSessionsAfterEach(test);
  * `BackgroundCommandRegistry` → TUI session bridge → App, with only the model scripted
  * (`fixtures/background-list.gsloth.config.mjs`). Each user message starts one command, so the
  * handles are issued in a known order (`start alpha` is bg-1, `start beta` is bg-2), and each command
- * prints its own name so a view can be checked against the row it was asked for.
+ * prints `bg:printed:<name>`, built at run time so the text appears on screen only through a view
+ * of the command's output, never through its command line in a row or the Executing notice.
  *
  * The stop is checked from the agent's side too: the scripted model answers `bg-user-stop-seen`
  * only when the harness notice it is handed says the USER stopped the command, so that marker on
@@ -81,7 +82,7 @@ test.describe('gth code TUI — [[EXT-220]] /background', () => {
 
     await say(terminal, '/background output bg-1');
     await expect(terminal.getByText('Output of bg-1', { strict: false })).toBeVisible();
-    await expect(terminal.getByText('bg-output-alpha', { strict: false })).toBeVisible();
+    await expect(terminal.getByText('bg:printed:alpha', { strict: false })).toBeVisible();
 
     await say(terminal, '/background stop bg-1');
     await expect(terminal.getByText('Stopped bg-1')).toBeVisible();
@@ -110,7 +111,9 @@ test.describe('gth code TUI — [[EXT-220]] /background', () => {
     // Enter shows the HIGHLIGHTED command's output, and the list stays open.
     terminal.submit();
     await expect(terminal.getByText('Output of bg-2', { strict: false })).toBeVisible();
-    await expect(terminal.getByText('bg-output-beta', { strict: false })).toBeVisible();
+    await expect(terminal.getByText('bg:printed:beta', { strict: false })).toBeVisible();
+    // ...and only the highlighted one's: bg-1's output was never asked for.
+    await expect(terminal.getByText('bg:printed:alpha', { strict: false })).not.toBeVisible();
     await expect(terminal.getByText(LIST_TITLE)).toBeVisible();
 
     // Forward Delete stops it; its row stays, now showing it ended.

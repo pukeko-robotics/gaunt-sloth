@@ -5,8 +5,9 @@
  * The model, by the newest message it is handed:
  *
  * - **a user message** → it calls `run_shell_command` with `background: true`. The command prints
- *   `bg-output-alpha` for a message containing "alpha" and `bg-output-beta` otherwise, so the test
- *   can tell whose output a view shows;
+ *   `bg:printed:alpha` for a message containing "alpha" and `bg:printed:beta` otherwise, so the
+ *   test can tell whose output a view shows. The text is joined at run time, so it is on screen
+ *   only when the command's OUTPUT is, never because its command line is;
  * - **the tool result** (the detach answer) → it answers `bg-started-marker`;
  * - **the harness notice** → `bg-user-stop-seen` when the notice says the USER stopped the command
  *   (the wording a stop from `/background` gives the agent), else `bg-ended-marker`. It calls
@@ -38,7 +39,9 @@ function backgroundCommand(name) {
   const sentinel = (process.env.GTH_E2E_BG_SENTINEL ?? '').replace(/\\/g, '/');
   if (!sentinel) throw new Error('GTH_E2E_BG_SENTINEL is not set');
   const js =
-    `console.log('bg-output-${name}');` +
+    // Joined at run time, so the printed text never appears literally in the command line that
+    // the list rows, the Executing notice and the output view's `$` line all show.
+    `console.log(['bg','printed','${name}'].join(':'));` +
     "const fs=require('fs');" +
     `setInterval(()=>{if(fs.existsSync('${sentinel}'))process.exit(0)},100);` +
     'setTimeout(()=>process.exit(0),120000)';

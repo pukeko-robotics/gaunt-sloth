@@ -102,8 +102,10 @@ export function mergeBackgroundRows(
  *
  * Immediate, with no confirmation (the node's ruling): the command was approved when it started,
  * and a stopped row stays in the list showing it ended, so the result is in view at once. While
- * the list is open the App holds back the harness turn a stop would start (see `App.tsx`), so a
- * person stopping three commands gets one agent turn about all three, after the list closes.
+ * the list is open the App holds back the harness turn ANY end would start — a stop made here or an
+ * exit nobody asked for (see `App.tsx`) — so a person stopping three commands gets one agent turn
+ * about all three, after the list closes. That delays an unrelated end's turn until Esc, which is
+ * the trade: no agent answer streams in under a list the user is working in.
  *
  * It is never opened empty: the App commits the "no background commands" notice instead, for the
  * reason `ResumePicker` gives.
