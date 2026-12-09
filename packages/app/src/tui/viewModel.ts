@@ -1,6 +1,9 @@
 import type { AgentStreamEvent, PendingToolInterrupt } from '@gaunt-sloth/core/core/types.js';
 import type { ConversationCompaction } from '@gaunt-sloth/core/core/compaction.js';
-import { neutralizeUntrustedText } from '@gaunt-sloth/core/core/shell/framing.js';
+import {
+  neutralizeUntrustedMultilineText,
+  neutralizeUntrustedText,
+} from '@gaunt-sloth/core/core/shell/framing.js';
 import { redactForToolDisplay } from '@gaunt-sloth/core/core/toolDisplay.js';
 import type { TranscriptItem } from '#src/tui/types.js';
 
@@ -500,12 +503,21 @@ export const SUBAGENT_TOOL_NAME = 'task';
 export interface SubagentNode {
   /** The originating tool-call id (stable key). */
   id: string;
-  /** `subagent_type` from the task args, or 'subagent' until parseable. */
+  /**
+   * `subagent_type` from the task args, or 'subagent' until parseable. Already redacted and
+   * neutralised (REL-22), safe to paint verbatim.
+   */
   type: string;
-  /** `description` from the task args (the prompt handed to the subagent). */
+  /**
+   * `description` from the task args (the prompt handed to the subagent). Already redacted and
+   * neutralised (REL-22), safe to paint verbatim.
+   */
   description: string;
   status: 'running' | 'done';
-  /** The subagent's returned result text, once `tool_result` arrives. */
+  /**
+   * The subagent's returned result text, once `tool_result` arrives. Already redacted and
+   * neutralised with line breaks kept (REL-22), safe to paint verbatim line by line.
+   */
   result?: string;
 }
 
@@ -520,6 +532,30 @@ export const initialSubagentTree = (): SubagentTreeViewModel => ({ nodes: [] });
  * Best-effort parse of the (possibly partial) streamed `task` args JSON into the
  * fields we care about. Mirrors the defensive posture elsewhere: a half-streamed
  * or malformed buffer never throws — we just keep whatever we already had.
+ *
+ * **Both fields come back redacted and then neutralised (REL-22), and are safe to paint
+ * verbatim.** They are model-written strings, attacker-chosen under prompt injection, and the
+ * debug panel's Subagents tab paints them as-is. Nothing upstream treats them: the agent stream
+ * emits the call's args as plain JSON. Measured before this treatment, a description carrying a
+ * provider-shaped key, a configured literal secret and an SGR sequence painted all three onto the
+ * panel unchanged.
+ *
+ * **The order is load-bearing, the same as `parseChecklistArgs` and `formatParamValue`.**
+ * Redaction runs on the RAW string. Neutralisation rewrites every control character to a printable
+ * escape, so a configured literal secret whose value carries one stops matching the moment it is
+ * rewritten, and redacting second would leave that secret on screen.
+ *
+ * The treatment sits on this producer rather than in the panel so that the guard survives the
+ * fold being rewired from `task` to `gth_subagent` (GS2-25), and a renderer rewritten around a
+ * different layout inherits it.
+ *
+ * **Structural judgement (REL-22), recorded for the next finder.** This is the third display path
+ * that parses tool args into its own renderer instead of going through `buildToolBodyLines`
+ * (the checklist, REL-18 and REL-19, then this one), and this panel has a second untreated
+ * producer of its own, the result branch in {@link foldSubagentEvents}. It is still treated here as
+ * a call site, not with a shared parse helper: the three parsers share no argument shape, and a
+ * helper would only wrap the same two calls. A fourth instance is the evidence that would justify
+ * the structural fix — a type that cannot be built from untreated text.
  */
 function parseTaskArgs(argsText: string): { type?: string; description?: string } {
   if (!argsText.trim()) return {};
@@ -527,10 +563,28 @@ function parseTaskArgs(argsText: string): { type?: string; description?: string 
     const parsed = JSON.parse(argsText) as Record<string, unknown>;
     const type = typeof parsed.subagent_type === 'string' ? parsed.subagent_type : undefined;
     const description = typeof parsed.description === 'string' ? parsed.description : undefined;
-    return { type, description };
+    // Redact first, neutralise second — never the reverse. See this function's docblock.
+    return {
+      type: type === undefined ? undefined : neutralizeUntrustedText(redactForToolDisplay(type)),
+      description:
+        description === undefined
+          ? undefined
+          : neutralizeUntrustedText(redactForToolDisplay(description)),
+    };
   } catch {
     return {};
   }
+}
+
+/**
+ * The subagent's returned text, made safe to paint (REL-22). Redacted on the raw string first, for
+ * the reason {@link parseTaskArgs} gives, then neutralised with the multiline variant: the panel
+ * splits the result on line breaks to indent each line, so line feeds and tabs are kept while every
+ * other control character, a lone carriage return included, becomes a printable escape. With
+ * `gth_subagent` this is the child agent's final answer, the most model-written string on the panel.
+ */
+function treatSubagentResult(content: string): string {
+  return neutralizeUntrustedMultilineText(redactForToolDisplay(content));
 }
 
 function upsertSubagent(
@@ -595,7 +649,7 @@ export function foldSubagentEvents(
         nodes: upsertSubagent(state.nodes, event.id, (n) => ({
           ...n,
           status: 'done',
-          result: event.content,
+          result: treatSubagentResult(event.content),
         })),
       };
     }
