@@ -662,6 +662,10 @@
       "kind": "function"
     },
     {
+      "name": "resolveSubagentProfileConfig",
+      "kind": "function"
+    },
+    {
       "name": "resolveSystemPromptNoteGates",
       "kind": "function"
     },

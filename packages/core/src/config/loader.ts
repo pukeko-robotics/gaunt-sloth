@@ -300,12 +300,36 @@ function resolveProjectConfigPathInDir(
 function resolveConfigPath(
   baseDir: string,
   filename: string,
-  identityProfile: string | undefined
+  identityProfile: string | undefined,
+  context: ConfigLoadContext = SESSION_CONFIG_LOAD
 ): string {
-  return baseDir === getCurrentWorkDir()
+  // GS2-25 — the cwd-bound resolver reads `getProjectDir()`, which is only cwd-equivalent here
+  // because `initConfig` has just cleared or set it. A pure load leaves the process project dir
+  // alone (a live session's may point elsewhere), so it resolves every dir explicitly instead.
+  return baseDir === getCurrentWorkDir() && !context.pure
     ? getGslothConfigReadPath(filename, identityProfile)
     : resolveProjectConfigPathInDir(baseDir, filename, identityProfile);
 }
+
+/**
+ * GS2-25 — how one config load treats process state, threaded through the load so the session
+ * load and a subagent's side-effect-free load run the same code.
+ *
+ * - `pure: false` is the session load ({@link initConfig}): it sets the process project dir, the
+ *   colour setting and the console level, and announces an activated profile.
+ * - `pure: true` is {@link resolveSubagentProfileConfig}: it writes none of the three and announces
+ *   nothing, because the process those globals describe is the parent's, still running.
+ *
+ * `ownLayer` is a capture slot: each load branch writes the profile's composed layer into it
+ * before the un-profiled global config is merged underneath.
+ */
+interface ConfigLoadContext {
+  readonly pure: boolean;
+  readonly ownLayer?: { value: Record<string, unknown> | undefined };
+}
+
+/** The session load's context: every process-global effect applied, no own-layer capture. */
+const SESSION_CONFIG_LOAD: ConfigLoadContext = { pure: false };
 
 /**
  * Yield each directory to search during config discovery, from cwd up to (and INCLUDING) the stop
@@ -351,6 +375,14 @@ function* walkConfigSearchDirs(): Generator<string> {
 export function findProjectConfigPath(
   commandLineConfigOverrides: CommandLineConfigOverrides
 ): { dir: string; path: string } | undefined {
+  return discoverProjectConfigPath(commandLineConfigOverrides, SESSION_CONFIG_LOAD);
+}
+
+/** {@link findProjectConfigPath} with the load's {@link ConfigLoadContext}; see that function. */
+function discoverProjectConfigPath(
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  context: ConfigLoadContext
+): { dir: string; path: string } | undefined {
   if (commandLineConfigOverrides.global) {
     return undefined;
   }
@@ -369,7 +401,8 @@ export function findProjectConfigPath(
       const candidate = resolveConfigPath(
         dir,
         filename,
-        commandLineConfigOverrides.identityProfile
+        commandLineConfigOverrides.identityProfile,
+        context
       );
       if (existsSync(candidate)) {
         return { dir, path: candidate };
@@ -1235,6 +1268,94 @@ export const CONFLICTING_CONFIG_SOURCES_MESSAGE =
 export async function initConfig(
   commandLineConfigOverrides: CommandLineConfigOverrides
 ): Promise<GthConfig> {
+  return loadConfig(commandLineConfigOverrides, SESSION_CONFIG_LOAD);
+}
+
+/**
+ * GS2-25 — what {@link resolveSubagentProfileConfig} returns beside the merged config: the parts of
+ * a profile's config that the profile itself declares.
+ *
+ * "Its own" means the composed project-profile layer, which is the profile's file with its
+ * `extends` chain merged in, or, on a `--global` run, the profile's own file under
+ * `~/.gsloth/.gsloth-settings/<profile>/` with its chain. **Only the un-profiled global config is
+ * excluded** (Andrew's ruling on GS2-25): it describes the top-level agent, so a card or flag set
+ * there must not be read as every subagent's own.
+ *
+ * The `layer` tag is what makes the type nominal. TypeScript compares shapes, so a type holding
+ * only `agentCard` would accept a whole {@link GthConfig}, and the merged config, which cannot
+ * tell an inherited card from an own one, could be passed where the own layer is required.
+ */
+export interface ProfileOwnLayer {
+  readonly layer: 'profile-own';
+  /** The profile's own A2A card, when its own layer declares one. */
+  readonly agentCard?: GthConfig['agentCard'];
+  /** The profile's own `availableAsSubagent`, when its own layer declares one. */
+  readonly availableAsSubagent?: boolean;
+}
+
+/** {@link resolveSubagentProfileConfig}'s result: the merged config and the profile's own layer. */
+export interface SubagentProfileConfig {
+  /** The profile's merged config, equal to what {@link initConfig} builds for the same profile. */
+  config: GthConfig;
+  /** The parts of it the profile declares itself; see {@link ProfileOwnLayer}. */
+  ownLayer: ProfileOwnLayer;
+}
+
+/**
+ * GS2-25 — resolve a subagent's profile config inside a running session, with no effect on the
+ * session, and return the profile's own layer beside it.
+ *
+ * **Why not {@link initConfig}.** `initConfig` is the session's load, and it writes three process
+ * globals: it clears and then sets the project dir, and its merge sets the colour setting and the
+ * console level. Called again mid-session for a child profile, a child with a different
+ * `useColour` or `consoleLevel` would change the parent's own output, and the project-dir window
+ * would repoint every `getProjectDir()` reader the parent is still using. This runs the same load
+ * with those writes switched off, and resolves paths against explicit directories, because the
+ * cwd-level lookup `initConfig` uses reads the process project dir it has just set.
+ *
+ * **Why the own layer.** The merged config cannot tell a profile's own `agentCard` from one the
+ * global config supplied, because the global layer is deep-merged underneath before anything
+ * reads it. The loader is the only place that sees the layers apart, so it hands the own layer
+ * back here; see {@link ProfileOwnLayer}.
+ *
+ * **What the child inherits from the parent's overrides.** Only `global`, because it decides
+ * where a profile name resolves, and `verbose`. A `customConfigPath` would make the child load
+ * the parent's own file whatever profile it names, and a `model` would retarget the child's
+ * model, so neither passes.
+ *
+ * @param identityProfile The subagent's profile name.
+ * @param parentOverrides The parent session's command-line overrides.
+ * @throws ConfigDiscoveryError when the profile does not resolve, exactly as `initConfig` would.
+ */
+export async function resolveSubagentProfileConfig(
+  identityProfile: string,
+  parentOverrides: CommandLineConfigOverrides
+): Promise<SubagentProfileConfig> {
+  const childOverrides: CommandLineConfigOverrides = { identityProfile };
+  if (parentOverrides.global !== undefined) childOverrides.global = parentOverrides.global;
+  if (parentOverrides.verbose !== undefined) childOverrides.verbose = parentOverrides.verbose;
+  const ownLayer: { value: Record<string, unknown> | undefined } = { value: undefined };
+  const config = await loadConfig(childOverrides, { pure: true, ownLayer });
+  const own = ownLayer.value ?? {};
+  return {
+    config,
+    ownLayer: {
+      layer: 'profile-own',
+      ...(own.agentCard !== undefined
+        ? { agentCard: own.agentCard as GthConfig['agentCard'] }
+        : {}),
+      ...(typeof own.availableAsSubagent === 'boolean'
+        ? { availableAsSubagent: own.availableAsSubagent }
+        : {}),
+    },
+  };
+}
+
+/** The load behind {@link initConfig} and {@link resolveSubagentProfileConfig}. */
+async function loadConfig(
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  context: ConfigLoadContext
+): Promise<GthConfig> {
   // CFG-57 — the CLI's refusal of the `-g` + `-c` pair covers the flags; this covers every other
   // way a config gets built, which is the only refusal an embedder calling initConfig directly can
   // ever receive. Without it the pair silently loads the global config and ignores the named file.
@@ -1268,12 +1389,14 @@ export async function initConfig(
   // first guarantees getProjectDir() falls back to cwd during the walk, even on a SECOND initConfig
   // call in a long-lived process (ACP server) or across tests where a stale projectDir would
   // otherwise poison the walk and miss the real config.
-  setProjectDir(undefined);
+  //
+  // GS2-25 — a pure load never touches it; its resolver takes explicit dirs (`resolveConfigPath`).
+  if (!context.pure) setProjectDir(undefined);
 
   // Discover the project config location: a customConfigPath wins outright, otherwise walk up
   // from cwd to the stop boundary (see findProjectConfigPath). Detection and loading share this
   // resolver, and the discovered dir becomes the base for the per-format cascade below.
-  const discovered = findProjectConfigPath(commandLineConfigOverrides);
+  const discovered = discoverProjectConfigPath(commandLineConfigOverrides, context);
 
   // GS2-62 / CFG-36 — an EXPLICITLY named identity profile (`-i <name>` / eval `--judge <name>`)
   // must resolve to its OWN config; it must never silently run under some OTHER config. That is a
@@ -1306,7 +1429,7 @@ export async function initConfig(
   // no-config run leaves it undefined so those artifacts stay cwd-bound (see getProjectDir).
   // Safe for the in-function load below: when discovered.dir === cwd getProjectDir() is unchanged,
   // and when it is an ancestor resolveConfigPath takes its explicit-dir branch (never getProjectDir).
-  setProjectDir(discovered?.dir);
+  if (!context.pure) setProjectDir(discovered?.dir);
 
   // GS2-69 — prefer the DISCOVERED path when it is a JSON-family file, so a discovered
   // `.gsloth.config.jsonc` reaches the parseJsonc branch below (re-resolving only the `.json`
@@ -1320,7 +1443,8 @@ export async function initConfig(
     resolveConfigPath(
       baseDir,
       USER_PROJECT_CONFIG_JSON,
-      commandLineConfigOverrides.identityProfile
+      commandLineConfigOverrides.identityProfile,
+      context
     );
 
   // CFG-8 — when no project config file of any format exists (anywhere up-tree), fall back to a
@@ -1344,6 +1468,11 @@ export async function initConfig(
           { globalOnly: commandLineConfigOverrides.global }
         )) as Partial<RawGthConfig>;
       }
+      // GS2-25 — a profile's own global file (`--global` with a profile) IS its own layer, with
+      // its `extends` chain. The un-profiled global config is never anyone's own layer.
+      if (context.ownLayer && globalLayerProfile(commandLineConfigOverrides)) {
+        context.ownLayer.value = resolvedRawConfig as Record<string, unknown>;
+      }
       const globalLlm: unknown = resolvedRawConfig.llm;
       // CFG-75 — the global layer is the ONE layer that can arrive in either form. It is loaded
       // from `.gsloth.config.json`/`.jsonc` (which can only carry a raw spec) or from
@@ -1357,14 +1486,19 @@ export async function initConfig(
       if (isUsableModel(globalLlm)) {
         return await mergeConfig(
           resolvedRawConfig as unknown as Partial<GthConfig>,
-          commandLineConfigOverrides
+          commandLineConfigOverrides,
+          context
         );
       }
       if (globalLlm && typeof globalLlm === 'object' && 'type' in globalLlm) {
         // Route the global config through the same path the project JSON uses. `type` is the
         // provider layer's own precondition (`tryJsonConfig` refuses a spec without one), not a
         // test of whether the config is usable — that question was answered above.
-        return await tryJsonConfig(resolvedRawConfig as RawGthConfig, commandLineConfigOverrides);
+        return await buildFromJsonConfig(
+          resolvedRawConfig as RawGthConfig,
+          commandLineConfigOverrides,
+          context
+        );
       }
       // CFG-47 — a global config that read fine and defines neither a usable model nor a routable
       // `llm.type` is "config present and unusable", the same class CFG-36 converted: raise it, let
@@ -1414,13 +1548,18 @@ export async function initConfig(
         projectJsonConfig as unknown as Record<string, unknown>,
         commandLineConfigOverrides.identityProfile
       )) as unknown as RawGthConfig;
+      // GS2-25 — the profile's own layer is this one: its file and its `extends` chain, before
+      // the un-profiled global config is merged underneath.
+      if (context.ownLayer) {
+        context.ownLayer.value = composedProjectConfig as unknown as Record<string, unknown>;
+      }
       // Apply global config as the base layer (project config wins on conflicts).
       const jsonConfig = (await applyGlobalConfigBase(
         composedProjectConfig as unknown as Record<string, unknown>
       )) as unknown as RawGthConfig;
       // If the config has an LLM with a type, create the appropriate LLM instance
       if (jsonConfig.llm && typeof jsonConfig.llm === 'object' && 'type' in jsonConfig.llm) {
-        return await tryJsonConfig(jsonConfig, commandLineConfigOverrides);
+        return await buildFromJsonConfig(jsonConfig, commandLineConfigOverrides, context);
       } else {
         // CFG-47 — same class, same treatment. Deliberately a ConfigDiscoveryError and not a plain
         // one: the catch below re-raises this class and swallows everything else into the next
@@ -1451,11 +1590,11 @@ export async function initConfig(
       displayDebug(e instanceof Error ? e : String(e));
       displayError(`Failed to read config from ${jsonConfigName}, will try other formats.`);
       // Continue to try other formats
-      return await tryModuleConfig('js', commandLineConfigOverrides, baseDir);
+      return await tryModuleConfig('js', commandLineConfigOverrides, baseDir, context);
     }
   } else {
     // JSON config not found, try JS
-    return tryModuleConfig('js', commandLineConfigOverrides, baseDir);
+    return tryModuleConfig('js', commandLineConfigOverrides, baseDir, context);
   }
 }
 
@@ -1552,14 +1691,15 @@ const MODULE_CONFIG_EXT: Record<ModuleConfigFormat, string> = {
 async function tryModuleConfig(
   format: ModuleConfigFormat,
   commandLineConfigOverrides: CommandLineConfigOverrides,
-  baseDir: string
+  baseDir: string,
+  context: ConfigLoadContext
 ): Promise<GthConfig> {
   const filename = MODULE_CONFIG_FILENAME[format];
   const ext = MODULE_CONFIG_EXT[format];
   const nextFormat = MODULE_CONFIG_FORMATS[MODULE_CONFIG_FORMATS.indexOf(format) + 1];
   const configPath =
     commandLineConfigOverrides.customConfigPath ??
-    resolveConfigPath(baseDir, filename, commandLineConfigOverrides.identityProfile);
+    resolveConfigPath(baseDir, filename, commandLineConfigOverrides.identityProfile, context);
   if (configPath.endsWith(ext) && existsSync(configPath)) {
     try {
       const i = await importExternalFile(configPath);
@@ -1573,18 +1713,22 @@ async function tryModuleConfig(
         customConfig,
         commandLineConfigOverrides.identityProfile
       );
+      // GS2-25 — a module config is one layer: whatever its `configure()` returns, composed with
+      // its `extends` chain, is the profile's own.
+      if (context.ownLayer) context.ownLayer.value = composedConfig;
       const mergedWithGlobal = await applyGlobalConfigBase(composedConfig);
       // CFG-71 — route a returned raw LLM spec through the provider layer, exactly as the JSON
       // branch of `initConfig` does. Routing happens AFTER the global base is applied, for the same
       // reason it does there: the effective spec is the merged one, so a `type` in the global layer
       // and a `model` in the module layer build the model the user actually configured.
       if (needsProviderRouting((mergedWithGlobal as { llm?: unknown }).llm)) {
-        return await tryJsonConfig(
+        return await buildFromJsonConfig(
           mergedWithGlobal as unknown as RawGthConfig,
-          commandLineConfigOverrides
+          commandLineConfigOverrides,
+          context
         );
       }
-      return await mergeConfig(mergedWithGlobal, commandLineConfigOverrides);
+      return await mergeConfig(mergedWithGlobal, commandLineConfigOverrides, context);
     } catch (e) {
       // CFG-35 / CFG-71 — a provider that could not be built because no API key is resolvable is
       // not a read failure, and this catch exists only to move on to the next config FORMAT. A
@@ -1605,7 +1749,7 @@ async function tryModuleConfig(
       if (nextFormat) {
         displayError(`Failed to read config from ${filename}, will try other formats.`);
         // Continue to try other formats
-        return await tryModuleConfig(nextFormat, commandLineConfigOverrides, baseDir);
+        return await tryModuleConfig(nextFormat, commandLineConfigOverrides, baseDir, context);
       }
       // CFG-47 — the last format in the chain failed to read. The config IS present and cannot be
       // used, so this raises like the rest of the class. Both lines are kept in the one message:
@@ -1619,7 +1763,7 @@ async function tryModuleConfig(
     }
   } else if (nextFormat) {
     // This format not found, try the next one
-    return await tryModuleConfig(nextFormat, commandLineConfigOverrides, baseDir);
+    return await tryModuleConfig(nextFormat, commandLineConfigOverrides, baseDir, context);
   } else {
     // No config files found.
     //
@@ -1647,6 +1791,15 @@ async function tryModuleConfig(
 export async function tryJsonConfig(
   jsonConfig: RawGthConfig,
   commandLineConfigOverrides: CommandLineConfigOverrides
+): Promise<GthConfig> {
+  return buildFromJsonConfig(jsonConfig, commandLineConfigOverrides, SESSION_CONFIG_LOAD);
+}
+
+/** {@link tryJsonConfig} with the load's {@link ConfigLoadContext}; see that function. */
+async function buildFromJsonConfig(
+  jsonConfig: RawGthConfig,
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  context: ConfigLoadContext
 ): Promise<GthConfig> {
   try {
     if (jsonConfig.llm && typeof jsonConfig.llm === 'object') {
@@ -1677,7 +1830,7 @@ export async function tryJsonConfig(
       const configModule = await import(`#src/providers/${llmType}.js`);
       if (configModule.processJsonConfig) {
         const llm = (await configModule.processJsonConfig(llmConfig)) as BaseChatModel;
-        const mergedConfig = mergeRawConfig(jsonConfig, llm, commandLineConfigOverrides);
+        const mergedConfig = mergeRawConfig(jsonConfig, llm, commandLineConfigOverrides, context);
         if (configModule.postProcessJsonConfig) {
           return await configModule.postProcessJsonConfig(mergedConfig);
         } else {
@@ -2040,7 +2193,15 @@ function describeInertCommandEnvPassthrough(
  */
 export function resolveConfig(
   partialConfig: Omit<Partial<GthConfig>, 'consoleLevel'> & { consoleLevel?: ConsoleLevelInput },
-  commandLineConfigOverrides: CommandLineConfigOverrides
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  options?: {
+    /**
+     * GS2-25 — print "Activating profile: …" for an identity profile. Defaults to true; a subagent
+     * profile resolved inside a running session passes false, because the line would land on the
+     * parent's surface.
+     */
+    announceProfile?: boolean;
+  }
 ): GthConfig {
   const config = partialConfig as GthConfig;
 
@@ -2121,7 +2282,9 @@ export function resolveConfig(
   };
 
   if (commandLineConfigOverrides.identityProfile !== undefined) {
-    displayInfo(`Activating profile: ${commandLineConfigOverrides.identityProfile}`);
+    if (options?.announceProfile !== false) {
+      displayInfo(`Activating profile: ${commandLineConfigOverrides.identityProfile}`);
+    }
     mergedConfig.identityProfile = commandLineConfigOverrides.identityProfile.trim();
   }
 
@@ -2212,12 +2375,21 @@ export function resolveConfig(
  * to the process globals. Thin wrapper over the pure {@link resolveConfig}; kept `async` with
  * the same signature so every existing caller (`mergeRawConfig`, `tryJsConfig`, `tryMjsConfig`)
  * behaves identically — the two `set*` calls are the only global mutations in the merge path.
+ *
+ * GS2-25 — a pure load ({@link resolveSubagentProfileConfig}) skips both setters and the profile
+ * announcement: the colour and console level belong to the parent session that is still running.
  */
 async function mergeConfig(
   partialConfig: Omit<Partial<GthConfig>, 'consoleLevel'> & { consoleLevel?: ConsoleLevelInput },
-  commandLineConfigOverrides: CommandLineConfigOverrides
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  context: ConfigLoadContext = SESSION_CONFIG_LOAD
 ): Promise<GthConfig> {
-  const mergedConfig = resolveConfig(partialConfig, commandLineConfigOverrides);
+  const mergedConfig = resolveConfig(partialConfig, commandLineConfigOverrides, {
+    announceProfile: !context.pure,
+  });
+  if (context.pure) {
+    return mergedConfig;
+  }
 
   // Set the useColour value in systemUtils.
   setUseColour(mergedConfig.useColour);
@@ -2536,7 +2708,8 @@ export async function validateConfig(
 async function mergeRawConfig(
   config: RawGthConfig,
   llm: BaseChatModel,
-  commandLineConfigOverrides: CommandLineConfigOverrides
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  context: ConfigLoadContext
 ): Promise<GthConfig> {
   const modelDisplayName: string | undefined = config.llm?.model;
   // GS2-53 — stash the raw provider `type` (openrouter/deepseek/xai/…) BEFORE the built `llm`
@@ -2546,6 +2719,7 @@ async function mergeRawConfig(
   const modelProviderType: string | undefined = config.llm?.type;
   return await mergeConfig(
     { ...config, llm, modelDisplayName, modelProviderType },
-    commandLineConfigOverrides
+    commandLineConfigOverrides,
+    context
   );
 }

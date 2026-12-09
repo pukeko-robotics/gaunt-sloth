@@ -47,6 +47,7 @@ import {
   type SecurityScheme,
 } from '@a2a-js/sdk';
 import type { AgentCardConfig } from '@gaunt-sloth/core/config/schema.js';
+import type { ProfileOwnLayer } from '@gaunt-sloth/core/config/loader.js';
 import type { GthConfig, SubagentProfileSpec } from '@gaunt-sloth/core/config/types.js';
 import {
   IN_PROCESS_PROTOCOL_BINDING,
@@ -111,21 +112,25 @@ export function synthesiseSubagentAgentCard(spec: SubagentProfileSpec): AgentCar
 }
 
 /**
- * The `AgentCard` that represents a profile as a subagent: the CHILD config's own `agentCard` when
- * it declares one, otherwise one synthesised from the PARENT's `subagents` entry. This function
- * never reads the parent's `agentCard`. The child's resolved config is a cascade, though: a card in
- * the global config reaches every profile that declares none, and is then returned here as that
- * child's card. Whether a global card should apply to subagents is for the dispatching caller to
- * decide.
+ * The `AgentCard` that represents a profile as a subagent: the card the CHILD profile's own layer
+ * declares, otherwise one synthesised from the PARENT's `subagents` entry. This function never
+ * reads the parent's `agentCard`.
+ *
+ * It takes the profile's own layer (`resolveSubagentProfileConfig` in core returns it), never the
+ * merged config. The merged config is a cascade: a card in the un-profiled global config reaches
+ * every profile that declares none, and that card describes the top-level agent, not a subagent.
+ * The own layer includes the profile's `extends` chain and its profile-specific global file, and
+ * excludes only the un-profiled global config. Its type carries a tag a `GthConfig` lacks, so the
+ * merged config cannot be passed here by mistake.
  *
  * Does not check {@link isAvailableAsSubagent}: describing a profile and permitting its spawn are
  * separate questions, and the caller decides the second.
  */
 export function resolveSubagentAgentCard(
-  childConfig: Pick<GthConfig, 'agentCard'>,
+  ownLayer: ProfileOwnLayer,
   spec: SubagentProfileSpec
 ): AgentCard {
-  return toSdkAgentCard(childConfig.agentCard ?? synthesiseSubagentAgentCard(spec));
+  return toSdkAgentCard(ownLayer.agentCard ?? synthesiseSubagentAgentCard(spec));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -210,3 +215,10 @@ type _AgentCardConfigConformance = [
   Conforms<SameKeys<At<ConfigFlows, 'password'>, OneOfArm<SdkFlow, 'password'>>>,
   Conforms<SameKeys<At<ConfigFlows, 'deviceCode'>, OneOfArm<SdkFlow, 'deviceCode'>>>,
 ];
+
+/**
+ * GS2-25 — fails to compile if a merged `GthConfig` ever becomes assignable to the own layer
+ * {@link resolveSubagentAgentCard} takes, which would let the cascade's inherited card through.
+ * Spec files are not type-checked by any gate, so the guard lives here, where `pnpm run build` is.
+ */
+type _MergedConfigIsNotAnOwnLayer = Conforms<GthConfig extends ProfileOwnLayer ? false : true>;

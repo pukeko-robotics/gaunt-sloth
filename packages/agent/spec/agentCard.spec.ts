@@ -118,7 +118,7 @@ describe('GS2-76 — agent card resolver', () => {
   it('returns the child config own card when one is set', async () => {
     const { resolveSubagentAgentCard } = await import('#src/modules/a2a/agentCard.js');
     const card = fullCard();
-    const resolved = resolveSubagentAgentCard({ agentCard: card }, spec);
+    const resolved = resolveSubagentAgentCard({ layer: 'profile-own', agentCard: card }, spec);
     expect(resolved.name).toBe('Recipe Agent');
     expect(resolved.provider).toEqual({ url: 'https://example.com', organization: 'Example' });
     expect(AgentCard.toJSON(resolved)).toEqual(card);
@@ -127,7 +127,7 @@ describe('GS2-76 — agent card resolver', () => {
   it('synthesises a card from the subagents entry when the child config has none', async () => {
     const { resolveSubagentAgentCard } = await import('#src/modules/a2a/agentCard.js');
     const { IN_PROCESS_PROTOCOL_BINDING } = await import('#src/modules/a2a/InProcessTransport.js');
-    const resolved = resolveSubagentAgentCard({}, spec);
+    const resolved = resolveSubagentAgentCard({ layer: 'profile-own' }, spec);
     expect(resolved.name).toBe('searcher');
     expect(resolved.description).toBe('Searches the repo.');
     expect(resolved.skills).toHaveLength(1);

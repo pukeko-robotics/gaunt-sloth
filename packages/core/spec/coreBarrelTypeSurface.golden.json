@@ -612,6 +612,11 @@
       "arity": 0
     },
     {
+      "name": "ProfileOwnLayer",
+      "file": "config/loader.d.ts",
+      "arity": 0
+    },
+    {
       "name": "ProfileScaffoldSeed",
       "file": "config/profiles.d.ts",
       "arity": 0
@@ -774,6 +779,11 @@
     {
       "name": "StoredConversation",
       "file": "history/recordSession.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "SubagentProfileConfig",
+      "file": "config/loader.d.ts",
       "arity": 0
     },
     {
