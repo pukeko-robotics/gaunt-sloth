@@ -32,6 +32,40 @@
       ]
     },
     {
+      "subpath": "modules/a2a/subagentExecutor.js",
+      "reason": "unwatched",
+      "exports": [
+        {
+          "name": "FRESH_INSTANCE_TOOL_NAMES",
+          "kind": "set"
+        },
+        {
+          "name": "GthSubagentExecutor",
+          "kind": "class"
+        },
+        {
+          "name": "SUBAGENT_DISPATCH_DATA_KEY",
+          "kind": "string"
+        },
+        {
+          "name": "SUBAGENT_TOOL_NAME",
+          "kind": "string"
+        },
+        {
+          "name": "childInstanceFor",
+          "kind": "function"
+        },
+        {
+          "name": "childToolNames",
+          "kind": "function"
+        },
+        {
+          "name": "selectSubagentTools",
+          "kind": "function"
+        }
+      ]
+    },
+    {
       "subpath": "tools/gthChecklistTool.js",
       "reason": "computed-specifier",
       "exports": [
