@@ -112,8 +112,11 @@ export function synthesiseSubagentAgentCard(spec: SubagentProfileSpec): AgentCar
 
 /**
  * The `AgentCard` that represents a profile as a subagent: the CHILD config's own `agentCard` when
- * it declares one, otherwise one synthesised from the PARENT's `subagents` entry. The parent's own
- * `agentCard` is never consulted — it is the parent's identity, not the child's.
+ * it declares one, otherwise one synthesised from the PARENT's `subagents` entry. This function
+ * never reads the parent's `agentCard`. The child's resolved config is a cascade, though: a card in
+ * the global config reaches every profile that declares none, and is then returned here as that
+ * child's card. Whether a global card should apply to subagents is for the dispatching caller to
+ * decide.
  *
  * Does not check {@link isAvailableAsSubagent}: describing a profile and permitting its spawn are
  * separate questions, and the caller decides the second.

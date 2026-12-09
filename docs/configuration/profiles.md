@@ -236,10 +236,9 @@ example above, `.gsloth/.gsloth-settings/cheap/.gsloth.config.json`:
 ```
 
 - `agentCard` — the profile's identity as one [A2A 1.0](https://a2a-protocol.org/) `AgentCard`, in
-  the JSON form served at `/.well-known/agent-card.json`. It is validated at load: a missing required
-  field (`name`, `description`, `version`, `capabilities`, and non-empty `supportedInterfaces`,
-  `defaultInputModes`, `defaultOutputModes`, `skills`), an empty required string, or a skill with no
-  `tags` is a config error naming the field. A card in a higher config layer replaces a lower layer's
+  the JSON form served at `/.well-known/agent-card.json`. It is validated at load: a missing or empty
+  field that A2A 1.0 marks required — such as the card's `name`, `version` or `skills`, an
+  interface's `url`, or a skill's `tags` — is a config error naming the field. A card in a higher config layer replaces a lower layer's
   card whole; the two are never merged. When the profile declares no card, one is built from the
   `subagents` entry's `name` and `description`.
 - `availableAsSubagent` — `false` stops this profile being spawned as a subagent. Default: `true`.

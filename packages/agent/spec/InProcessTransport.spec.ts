@@ -359,7 +359,10 @@ describe('GS2-76 — InProcessTransport', () => {
     expect(received).not.toBe(request);
   });
 
-  it("keeps the caller and the executor isolated: neither holds the other side's objects", async () => {
+  // The next two cells pin the END-TO-END property over the SDK's own handler and store, which
+  // copy on their own: they stay green with the transport's copies removed. The transport's own
+  // copying is pinned by the sharing-handler cell above.
+  it('end to end over DefaultRequestHandler, the caller and the executor share no objects', async () => {
     const transport = await makeTransport();
     const request = userRequest('hello');
     const reply = (await transport.sendMessage(request)) as Message;
@@ -370,7 +373,7 @@ describe('GS2-76 — InProcessTransport', () => {
     expect(executor.published?.parts).toHaveLength(1);
   });
 
-  it('a task read back after the caller mutates its copy is unchanged', async () => {
+  it('end to end over InMemoryTaskStore, a task read back after the caller mutates its copy is unchanged', async () => {
     executor.script = 'task';
     const transport = await makeTransport();
     const task = (await transport.sendMessage(userRequest('soup'))) as Task;

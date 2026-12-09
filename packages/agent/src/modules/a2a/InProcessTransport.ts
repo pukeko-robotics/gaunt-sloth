@@ -18,9 +18,11 @@
  *   reference into the other's state. A network transport gets this for free from serialisation;
  *   without it a subagent mutating a task object would mutate the parent's copy.
  * - **Server call context.** Every call carries a fresh `ServerCallContext` naming
- *   `A2A_PROTOCOL_VERSION` (the handler falls back to the v0.3 wire version when none is
- *   named) and the same unauthenticated user, so tasks the handler stores on one call are found by
- *   the next: the in-memory task store scopes tasks by user.
+ *   `A2A_PROTOCOL_VERSION` and one unauthenticated user shared by every call. Both are set so the
+ *   context says what the call is rather than leaving the handler to default it; over
+ *   `DefaultRequestHandler` with `InMemoryTaskStore` neither changes behaviour, because the
+ *   requested version only feeds push notifications (refused here) and a context with no user is
+ *   scoped the same way on every call.
  * - **Errors.** Whatever the handler throws reaches the caller unchanged. The SDK's error classes
  *   brand their `instanceof`, so a `TaskNotFoundError` thrown by the server bundle matches the one a
  *   caller imports from `@a2a-js/sdk/errors`, exactly as it would after a network transport mapped
