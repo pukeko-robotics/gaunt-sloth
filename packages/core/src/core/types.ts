@@ -443,6 +443,20 @@ export interface GthCompiledGraph {
 }
 
 /**
+ * GS2-25 — where a lifted approval request came from: the `gthSubagent` value the `gth_subagent`
+ * tool attaches to the interrupt it raises for a child's request. See
+ * {@link PendingToolInterrupt.origin}.
+ */
+export interface SubagentInterruptOrigin {
+  /** The subagent's name, as its `subagents` entry declares it. Shown in the approval prompt. */
+  name: string;
+  /** The child's A2A task id. */
+  taskId: string;
+  /** The parent's `gth_subagent` tool-call id the child runs under. */
+  parentToolCallId: string;
+}
+
+/**
  * A single tool call a human-in-the-loop interrupt is waiting on, surfaced from the
  * suspended graph state so a consumer (the interactive session) can render an approve/reject
  * prompt. Mirrors LangChain's HITL `ActionRequest` (tool name + the args it would run with).
@@ -467,6 +481,19 @@ export interface PendingToolInterrupt {
    * interrupt with no id, and every consumer of the id treats its absence as "attribute nothing".
    */
   id?: string;
+  /**
+   * GS2-25 — **the subagent this request was lifted from**, when it is a child's call rather than
+   * the parent's own.
+   *
+   * A child agent never answers its own approvals. When one of its calls needs a decision, the
+   * parent's `gth_subagent` tool raises the child's request in the parent graph, marked with a
+   * `gthSubagent` value, and the parent decides it at its own live rung. This field carries that
+   * mark to the decision and to the prompt, which names the subagent.
+   *
+   * When it is present, {@link id} is never set: the request was not built from the parent's last
+   * AI message, so matching it against that message could only find a wrong call.
+   */
+  origin?: SubagentInterruptOrigin;
   /**
    * [[TUI-C67]] — **what kind of call this is, as the gate itself decided it** (§3.1/§4.7.5): a
    * `shell` subject carrying the command, a `tool` subject, or an `mcpTool` subject carrying the

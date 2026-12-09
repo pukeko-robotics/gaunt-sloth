@@ -782,6 +782,11 @@
       "arity": 0
     },
     {
+      "name": "SubagentInterruptOrigin",
+      "file": "core/types.d.ts",
+      "arity": 0
+    },
+    {
       "name": "SubagentProfileConfig",
       "file": "config/loader.d.ts",
       "arity": 0

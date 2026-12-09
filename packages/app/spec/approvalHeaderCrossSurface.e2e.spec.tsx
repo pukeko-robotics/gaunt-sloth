@@ -339,6 +339,26 @@ describe('the approval prompt header is the same on both surfaces', () => {
       expect(await readlineHeader(pending)).not.toContain('shell command');
     }
   });
+
+  /**
+   * GS2-25 — a request lifted from a subagent names the subagent, on both surfaces and on every
+   * arm (Andrew's ruling on GS2-25). The parent decides a child's call at its own rung, so a prompt
+   * reading "The agent wants…" would ask about a call the user's own agent never made.
+   */
+  for (const { kind, pending, header } of CASES) {
+    it(`names the subagent for a lifted ${kind} request on the Ink prompt and the readline prompt`, async () => {
+      const lifted: PendingToolInterrupt = {
+        ...pending,
+        origin: { name: 'reviewer', taskId: 'task-1', parentToolCallId: 'call-sub' },
+      };
+      const expected = header.replace(/^The agent /u, 'The subagent reviewer ');
+      expect(expected).not.toBe(header);
+      const ink = tuiHeader(lifted);
+      const readline = await readlineHeader(lifted);
+      expect(ink).toBe(readline);
+      expect(ink).toBe(expected);
+    });
+  }
 });
 
 /** The constant our two bounded blocks open with, typed out rather than imported. */
@@ -397,6 +417,21 @@ async function readlineFixedBlock(pending: PendingToolInterrupt): Promise<string
  * surfaces drifted apart. The defect this closes was one surface's, and the fix has to be both.
  */
 describe('[[EXT-137]] neither surface lets the call reach its bounded block', () => {
+  /**
+   * GS2-25 — the subagent's name goes into the scrollable request block only. The bounded block
+   * carries no interpolated text, so a lifted request must leave it byte for byte unchanged.
+   */
+  it('keeps the subagent name out of both bounded blocks', async () => {
+    const plain = paddedFetch(4);
+    const lifted: PendingToolInterrupt = {
+      ...plain,
+      origin: { name: 'reviewer', taskId: 'task-1', parentToolCallId: 'call-sub' },
+    };
+    expect(inkFixedBlock(lifted)).toBe(inkFixedBlock(plain));
+    expect(await readlineFixedBlock(lifted)).toBe(await readlineFixedBlock(plain));
+    expect(inkFixedBlock(lifted)).not.toContain('reviewer');
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     capturedApprovalCallback = undefined;

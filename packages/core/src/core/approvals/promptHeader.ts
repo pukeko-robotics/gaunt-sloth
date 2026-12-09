@@ -83,12 +83,13 @@ const identifier = (value: string): string => neutralizeToOneLine(value);
  * @param pending The gated call — its registered name, and the subject the gate decided on.
  */
 export function approvalPromptHeader(
-  pending: Pick<PendingToolInterrupt, 'name' | 'subject'>
+  pending: Pick<PendingToolInterrupt, 'name' | 'subject' | 'origin'>
 ): string {
   const tool = identifier(pending.name);
   const subject: ApprovalSubject | undefined = pending.subject;
+  const who = actor(pending);
   if (subject?.kind === 'shell') {
-    return `The agent wants to run a shell command via ${tool}`;
+    return `${who} wants to run a shell command via ${tool}`;
   }
   if (subject?.kind === 'mcpTool') {
     const server = identifier(subject.server);
@@ -100,8 +101,24 @@ export function approvalPromptHeader(
     // hole in it, which is the output this fallback exists to prevent.
     if (server !== UNRESOLVED_MCP_SERVER) {
       const name = identifier(subject.name);
-      return `The agent wants to call ${name} on the MCP server ${server}, via ${tool}`;
+      return `${who} wants to call ${name} on the MCP server ${server}, via ${tool}`;
     }
   }
-  return `The agent wants to use the ${tool} tool`;
+  return `${who} wants to use the ${tool} tool`;
+}
+
+/**
+ * GS2-25 — who is asking: *The agent*, or *The subagent `<name>`* for a request lifted from a
+ * child run (Andrew's ruling on GS2-25: the prompt names the subagent). The parent decides a
+ * child's call at its own rung, so without the name the user would be asked about a call their own
+ * agent never made, with nothing to say which delegated run made it.
+ *
+ * The name comes from the user's own `subagents` entry, but it is still interpolated into this
+ * line through {@link identifier}, like every other name here. It goes only into this scrollable
+ * sentence, never into the fixed ask or category lines, which carry no interpolated text at all.
+ * A name that neutralises to nothing falls back to the plain sentence rather than leaving a hole.
+ */
+function actor(pending: Pick<PendingToolInterrupt, 'origin'>): string {
+  const name = pending.origin ? identifier(pending.origin.name) : '';
+  return name ? `The subagent ${name}` : 'The agent';
 }

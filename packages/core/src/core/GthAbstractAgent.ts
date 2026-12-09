@@ -16,6 +16,7 @@ import {
   GthRunStats,
   Message,
   PendingToolInterrupt,
+  SubagentInterruptOrigin,
   StatusLevel,
   StatusUpdateCallback,
 } from '#src/core/types.js';
@@ -270,6 +271,29 @@ function claimToolCallId(
   if (!match) return undefined;
   match.claimed = true;
   return match.id;
+}
+
+/**
+ * GS2-25 — the `gthSubagent` mark on an interrupt value the `gth_subagent` tool raised, as a
+ * {@link SubagentInterruptOrigin}, or `undefined` when the value carries none. A malformed mark is
+ * treated as none: every field must be a non-empty string, because the name reaches the prompt
+ * and an origin that names nothing would only make the request look attributed when it is not.
+ */
+function readSubagentOrigin(value: unknown): SubagentInterruptOrigin | undefined {
+  const mark = (value as { gthSubagent?: unknown })?.gthSubagent;
+  if (!mark || typeof mark !== 'object') return undefined;
+  const { name, taskId, parentToolCallId } = mark as Record<string, unknown>;
+  if (
+    typeof name !== 'string' ||
+    name.length === 0 ||
+    typeof taskId !== 'string' ||
+    taskId.length === 0 ||
+    typeof parentToolCallId !== 'string' ||
+    parentToolCallId.length === 0
+  ) {
+    return undefined;
+  }
+  return { name, taskId, parentToolCallId };
 }
 
 /**
@@ -1677,17 +1701,25 @@ export abstract class GthAbstractAgent implements GthAgentInterface {
         const value = (interrupt as { value?: unknown })?.value;
         const actionRequests = (value as { actionRequests?: unknown })?.actionRequests;
         if (!Array.isArray(actionRequests)) continue;
+        const origin = readSubagentOrigin(value);
         for (const action of actionRequests) {
           const name = (action as { name?: unknown })?.name;
           if (typeof name !== 'string') continue;
           const args = (action as { args?: unknown })?.args;
           const resolvedArgs =
             args && typeof args === 'object' ? (args as Record<string, unknown>) : {};
-          const id = claimToolCallId(unclaimedIds, name, resolvedArgs);
+          // GS2-25 — a request lifted from a subagent was not built from this graph's last AI
+          // message; the child's own model wrote it. Claiming would match it by name and args
+          // against the parent's calls, so a parent sibling with the same name and args (a
+          // `write_file` that already ran, say) would lend it its id, the decision would be drawn
+          // on that sibling's row, and the sibling's id would be used up for a genuine request of
+          // its own. So a lifted request claims nothing and carries its origin instead.
+          const id = origin ? undefined : claimToolCallId(unclaimedIds, name, resolvedArgs);
           pending.push({
             name,
             args: resolvedArgs,
             ...(id === undefined ? {} : { id }),
+            ...(origin ? { origin } : {}),
           });
         }
       }

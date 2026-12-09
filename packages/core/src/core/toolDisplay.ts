@@ -261,12 +261,44 @@ let cachedSecrets: string[] | null = null;
 function getDefaultSecrets(): string[] {
   if (cachedSecrets === null) {
     try {
-      cachedSecrets = collectSecretValues(displayConfig, env ?? {});
+      const secrets = new Set(collectSecretValues(displayConfig, env ?? {}));
+      for (const config of additionalSecretConfigs) {
+        for (const value of collectSecretValues(config, env ?? {})) secrets.add(value);
+      }
+      cachedSecrets = [...secrets];
     } catch {
       cachedSecrets = []; // patterns still apply via redactText
     }
   }
   return cachedSecrets;
+}
+
+/**
+ * GS2-25 — configs besides the session's whose inline secrets must also be redacted on a tool
+ * panel; see {@link addToolDisplaySecretConfig}.
+ */
+const additionalSecretConfigs = new Set<unknown>();
+
+/**
+ * GS2-25 — add a config's inline secrets (a pasted `apiKey` or `token`) to tool-display redaction
+ * beside the session's own, and return the function that removes it again.
+ *
+ * {@link setToolDisplayConfig} holds one config, the session's. A subagent runs on its own
+ * profile's config, which can carry a key the session's config does not, and that child's tools
+ * render on the same panels. Without this its key would be shown in the clear on every surface,
+ * however carefully the session's own secrets are withheld. A set rather than a replacement, so a
+ * child never displaces the parent's secrets, and each registration is removed by its own handle.
+ *
+ * An added config is harvested exactly as the session's is: its inline literals, and the value of
+ * every environment variable its `apiKeyEnvironmentVariable` fields name.
+ */
+export function addToolDisplaySecretConfig(config: unknown): () => void {
+  additionalSecretConfigs.add(config);
+  cachedSecrets = null;
+  return () => {
+    additionalSecretConfigs.delete(config);
+    cachedSecrets = null;
+  };
 }
 
 /**
@@ -304,6 +336,8 @@ export function redactForToolDisplay(text: string): string {
 export function resetToolDisplaySecretsCacheForTests(): void {
   cachedSecrets = null;
   displayConfig = undefined;
+  // GS2-25 — added configs too, or one spec's child secrets leak into the next in the same worker.
+  additionalSecretConfigs.clear();
   // TUI-C105 — the command is registered by the same call and must be dropped by the same reset,
   // or a spec that sets a per-command depth leaks it into whatever runs next in the same worker.
   displayCommand = undefined;

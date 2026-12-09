@@ -104,6 +104,8 @@ export type BuiltInToolAccess = 'read' | 'write';
  * least earned exactly where the ladder is strictest, so it must not skip the prompt at those two
  * rungs; membership of this table is the only thing that does. Adding a name here grants it at a
  * rung, so add one only for a tool that genuinely reads or writes files in the working folder.
+ * The one exception is `gth_subagent`, which acts only through child calls that are each gated in
+ * their own right; its entry says why.
  */
 export const BUILT_IN_TOOL_ACCESS: Readonly<Record<string, BuiltInToolAccess>> = {
   // gsloth GthFileSystemToolkit (lean backend)
@@ -132,6 +134,10 @@ export const BUILT_IN_TOOL_ACCESS: Readonly<Record<string, BuiltInToolAccess>> =
   // sibling `stop_background_command` is deliberately given NO class: it kills processes, and at
   // `manual` and `write` everything beyond reading (and writing files) comes to the user.
   read_background_output: 'read',
+  // GS2-25 — dispatching a subagent is free (Andrew's ruling on GS2-25). It touches no file and runs
+  // nothing by itself: every tool call the child makes is lifted to this session and gated
+  // individually at the rung in force, so gating the dispatch too would only ask twice.
+  gth_subagent: 'read',
 };
 
 /** The sentence §4.5 appends at this rung, or `null` when the rung appends nothing (`bypass`). */
