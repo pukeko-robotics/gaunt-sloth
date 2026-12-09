@@ -2,6 +2,11 @@
   "$comment": "GENERATED — do not hand-edit. The public type surface derived from packages/core/dist by scripts/type-surface.mjs, and compared against this file by spec/coreBarrelTypeSurface.spec.ts. Regenerate with: pnpm --filter @gaunt-sloth/core run build && pnpm --filter @gaunt-sloth/core run surface:generate",
   "required": [
     {
+      "name": "AgentCardConfig",
+      "file": "config/schema.d.ts",
+      "arity": 0
+    },
+    {
       "name": "AgentResolvers",
       "file": "core/types.d.ts",
       "arity": 0

@@ -5,14 +5,15 @@
  * @module
  */
 import {
+  Client,
   ClientFactory,
   ClientFactoryOptions,
   DefaultAgentCardResolver,
   JsonRpcTransportFactory,
   RestTransportFactory,
-  type Client,
+  type Transport,
 } from '@a2a-js/sdk/client';
-import { Role, type Message, type Part, type Task } from '@a2a-js/sdk';
+import { Role, type AgentCard, type Message, type Part, type Task } from '@a2a-js/sdk';
 import { debugLog, debugLogError } from '@gaunt-sloth/core/utils/debugUtils.js';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -30,6 +31,21 @@ export interface A2AClientConfig {
   agentId: string;
   /** URL endpoint for the A2A agent */
   agentUrl: string;
+}
+
+/**
+ * GS2-76 — configuration for an A2A client over a transport the caller already holds, such as the
+ * in-process transport a subagent is reached through (`InProcessTransport`). No card is fetched:
+ * the caller supplies the card the transport serves, so one client contract covers external
+ * agents (by url) and internal subagents (by transport) alike.
+ */
+export interface A2ATransportClientConfig {
+  /** Unique identifier for the agent */
+  agentId: string;
+  /** The transport every call goes through. */
+  transport: Transport;
+  /** The agent's card, as the client's capability source (streaming, push, extended card). */
+  agentCard: AgentCard;
 }
 
 /**
@@ -61,10 +77,19 @@ export interface A2ASendContext {
  */
 export class A2AClientWrapper {
   private clientPromise: Promise<Client>;
-  private config: A2AClientConfig;
+  /** Where the agent is reached, for log lines: its url, or the transport's protocol name. */
+  private readonly endpoint: string;
+  private readonly agentId: string;
 
-  constructor(config: A2AClientConfig) {
-    this.config = config;
+  constructor(config: A2AClientConfig | A2ATransportClientConfig) {
+    this.agentId = config.agentId;
+    if ('transport' in config) {
+      // GS2-76 — the SDK's own `Client` over the given transport: no card fetch, no factory.
+      this.endpoint = `${config.transport.protocolName} transport`;
+      this.clientPromise = Promise.resolve(new Client(config.transport, config.agentCard));
+      return;
+    }
+    this.endpoint = config.agentUrl;
     // `@a2a-js/sdk` 1.0 removed the `A2AClient` class outright; a client is now built by a
     // `ClientFactory` from the agent card. `legacyCompat` is enabled on the card resolver AND on
     // every transport factory so we keep talking to agents still on protocol v0.3 — which is what
@@ -97,9 +122,7 @@ export class A2AClientWrapper {
    * @returns The agent's response as a string
    */
   async sendMessage(messageText: string): Promise<string> {
-    debugLog(
-      `Sending message to A2A agent ${this.config.agentId} at ${this.config.agentUrl}: ${messageText}`
-    );
+    debugLog(`Sending message to A2A agent ${this.agentId} at ${this.endpoint}: ${messageText}`);
     try {
       const client = await this.clientPromise;
       const result = await client.sendMessage(
@@ -138,8 +161,8 @@ export class A2AClientWrapper {
     context?: A2ASendContext
   ): Promise<A2AMessageResult> {
     debugLog(
-      `Sending message (with context) to A2A agent ${this.config.agentId} at ` +
-        `${this.config.agentUrl}: ${messageText}` +
+      `Sending message (with context) to A2A agent ${this.agentId} at ` +
+        `${this.endpoint}: ${messageText}` +
         (context?.contextId ? ` [contextId=${context.contextId}]` : '')
     );
     try {

@@ -210,6 +210,43 @@ no config directory is an error, exactly as selecting a missing profile with `--
 > never quietly ignored. Write the block now if you want it in place; expect no delegation until
 > subagent dispatch ships.
 
+### A subagent's identity (agentCard) and opting out (availableAsSubagent)
+
+Both keys go in the **child** profile's config, the one a `subagents` entry names — for the
+example above, `.gsloth/.gsloth-settings/cheap/.gsloth.config.json`:
+
+```json
+{
+  "llm": { "type": "anthropic", "model": "claude-haiku-5-5" },
+  "agentCard": {
+    "name": "recall",
+    "description": "Cheap read-only search and recall over this repository.",
+    "version": "1.0.0",
+    "supportedInterfaces": [
+      { "url": "gth-in-process://recall", "protocolBinding": "GTH_IN_PROCESS", "protocolVersion": "1.0" }
+    ],
+    "capabilities": { "streaming": true },
+    "defaultInputModes": ["text/plain"],
+    "defaultOutputModes": ["text/plain"],
+    "skills": [
+      { "id": "recall", "name": "Recall", "description": "Finds code and notes.", "tags": ["search"] }
+    ]
+  }
+}
+```
+
+- `agentCard` — the profile's identity as one [A2A 1.0](https://a2a-protocol.org/) `AgentCard`, in
+  the JSON form served at `/.well-known/agent-card.json`. It is validated at load: a missing required
+  field (`name`, `description`, `version`, `capabilities`, and non-empty `supportedInterfaces`,
+  `defaultInputModes`, `defaultOutputModes`, `skills`), an empty required string, or a skill with no
+  `tags` is a config error naming the field. A card in a higher config layer replaces a lower layer's
+  card whole; the two are never merged. When the profile declares no card, one is built from the
+  `subagents` entry's `name` and `description`.
+- `availableAsSubagent` — `false` stops this profile being spawned as a subagent. Default: `true`.
+
+Like `subagents` itself, both keys are validated but not yet acted on: they take effect when
+subagent dispatch ships.
+
 ## AG-UI Server Configuration
 
 The `api ag-ui` command reads its settings from `commands.api` in your config file.

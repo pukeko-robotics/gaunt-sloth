@@ -9,6 +9,7 @@ import type { BaseToolkit, StructuredToolInterface } from '@langchain/core/tools
 import type { StatusLevel } from '#src/core/types.js';
 import type { ApprovalsConfig, BuiltInToolsSetting } from '#src/config/shell-policy.js';
 import type {
+  AgentCardConfig,
   GthAcpSessionMode,
   GthOutputHeaderRung,
   GthRunRecapRung,
@@ -792,6 +793,20 @@ export interface GthConfig {
    * use; the lean backend's own subagent primitive lands in GS2-25.
    */
   subagents?: SubagentProfileSpec[];
+  /**
+   * GS2-76 — this config's identity as one A2A **1.0** `AgentCard`, in the JSON form served at
+   * `/.well-known/agent-card.json`. Validated at load ({@link AgentCardConfig}); an invalid card is
+   * a config error naming the field. When this profile is spawned as a subagent the card is its
+   * identity; absent, one is synthesised from the parent's {@link SubagentProfileSpec} entry.
+   * **Not read by any backend yet:** subagent dispatch lands in GS2-25.
+   */
+  agentCard?: AgentCardConfig;
+  /**
+   * GS2-76 — `false` opts this profile out of being spawned as a subagent. Defaults to `true` when
+   * absent, applied at the read site rather than in the defaults. Lives on the profile, not in
+   * {@link agentCard}. **Not honoured by any backend yet:** that is GS2-25.
+   */
+  availableAsSubagent?: boolean;
 }
 
 /**

@@ -57,6 +57,7 @@ export * from '#src/config/configDiscovery.js';
  * - {@link GthOutputHeaderRung} — the type of {@link GthConfig}'s `output.header`.
  * - {@link GthRunRecapRung} — the type of {@link GthConfig}'s `recap`.
  * - {@link GthAcpSessionMode} — the type of {@link GthConfig}'s `acp.mode`.
+ * - {@link AgentCardConfig} — the type of {@link GthConfig}'s `agentCard`.
  * - {@link RawConfigValidationResult} — the interface {@link ConfigLayerValidationReport} extends.
  *
  * These stay declared in `config/schema.ts` on purpose: `config/types.ts` importing the rung from
@@ -69,6 +70,7 @@ export * from '#src/config/configDiscovery.js';
  * `@gaunt-sloth/core/config/schema.js` deep path.
  */
 export type {
+  AgentCardConfig,
   GthAcpSessionMode,
   GthOutputHeaderRung,
   GthRunRecapRung,

@@ -1196,6 +1196,203 @@ const subagentSpecSchema = z.object({
   profile: z.string(),
 });
 
+/**
+ * GS2-76 — a field the A2A 1.0 proto marks `REQUIRED`, as a string. Spec §5.7: a required field
+ * "MUST be present and set", and proto3 cannot tell an empty string from an unset one, so an empty
+ * string is refused as well as a missing one.
+ */
+const a2aRequiredString = z
+  .string({ error: 'is required by the A2A 1.0 agent card (a non-empty string).' })
+  .min(1, 'is required by the A2A 1.0 agent card and must not be empty.');
+
+/**
+ * GS2-76 — a repeated field the A2A 1.0 proto marks `REQUIRED`. Spec §5.7: "Arrays marked as
+ * required MUST contain at least one element."
+ */
+const a2aRequiredList = <T extends z.ZodType>(item: T) =>
+  z
+    .array(item, { error: 'is required by the A2A 1.0 agent card (a list).' })
+    .min(1, 'is required by the A2A 1.0 agent card and must list at least one entry.');
+
+/** A2A 1.0 `map<string, string>` OAuth scopes: scope name to its description. */
+const a2aScopesSchema = z.record(z.string(), z.string(), {
+  error: 'is required by the A2A 1.0 agent card (an object of scope name to description).',
+});
+
+/**
+ * GS2-76 — a proto `oneof` in ProtoJSON form: an object carrying exactly one of the named keys.
+ * The SDK's TypeScript model spells the same thing as `{ $case, value }`; config takes the JSON
+ * spelling and `AgentCard.fromJSON` converts it (see the agent package's `agentCard.ts`).
+ */
+function a2aOneOf<S extends Record<string, z.ZodType>>(label: string, arms: S) {
+  const names = Object.keys(arms);
+  return z
+    .object(
+      Object.fromEntries(names.map((name) => [name, arms[name].optional()])) as {
+        [K in keyof S]: z.ZodOptional<S[K]>;
+      }
+    )
+    .superRefine((value, ctx) => {
+      const set = names.filter((name) => (value as Record<string, unknown>)[name] !== undefined);
+      if (set.length !== 1) {
+        ctx.addIssue({
+          code: 'custom',
+          message:
+            `${label} must set exactly one of ${names.join(', ')}` +
+            (set.length === 0 ? '; it sets none.' : `; it sets ${set.join(' and ')}.`),
+        });
+      }
+    });
+}
+
+const a2aOAuthFlowsSchema = a2aOneOf('An A2A OAuth flows object', {
+  authorizationCode: z.object({
+    authorizationUrl: a2aRequiredString,
+    tokenUrl: a2aRequiredString,
+    refreshUrl: z.string().optional(),
+    scopes: a2aScopesSchema,
+    pkceRequired: z.boolean().optional(),
+  }),
+  clientCredentials: z.object({
+    tokenUrl: a2aRequiredString,
+    refreshUrl: z.string().optional(),
+    scopes: a2aScopesSchema,
+  }),
+  implicit: z.object({
+    authorizationUrl: z.string().optional(),
+    refreshUrl: z.string().optional(),
+    scopes: a2aScopesSchema.optional(),
+  }),
+  password: z.object({
+    tokenUrl: z.string().optional(),
+    refreshUrl: z.string().optional(),
+    scopes: a2aScopesSchema.optional(),
+  }),
+  deviceCode: z.object({
+    deviceAuthorizationUrl: a2aRequiredString,
+    tokenUrl: a2aRequiredString,
+    refreshUrl: z.string().optional(),
+    scopes: a2aScopesSchema,
+  }),
+});
+
+const a2aSecuritySchemeSchema = a2aOneOf('An A2A security scheme', {
+  apiKeySecurityScheme: z.object({
+    description: z.string().optional(),
+    location: a2aRequiredString,
+    name: a2aRequiredString,
+  }),
+  httpAuthSecurityScheme: z.object({
+    description: z.string().optional(),
+    scheme: a2aRequiredString,
+    bearerFormat: z.string().optional(),
+  }),
+  oauth2SecurityScheme: z.object({
+    description: z.string().optional(),
+    flows: a2aOAuthFlowsSchema,
+    oauth2MetadataUrl: z.string().optional(),
+  }),
+  openIdConnectSecurityScheme: z.object({
+    description: z.string().optional(),
+    openIdConnectUrl: a2aRequiredString,
+  }),
+  mtlsSecurityScheme: z.object({
+    description: z.string().optional(),
+  }),
+});
+
+/** A2A 1.0 `SecurityRequirement`: scheme name to the scopes it needs (`{ list: [...] }`). */
+const a2aSecurityRequirementSchema = z.object({
+  schemes: z.record(z.string(), z.object({ list: z.array(z.string()).optional() })).optional(),
+});
+
+const a2aAgentInterfaceSchema = z.object({
+  url: a2aRequiredString,
+  protocolBinding: a2aRequiredString,
+  tenant: z.string().optional(),
+  protocolVersion: a2aRequiredString,
+});
+
+const a2aAgentProviderSchema = z.object({
+  url: a2aRequiredString,
+  organization: a2aRequiredString,
+});
+
+const a2aAgentExtensionSchema = z.object({
+  uri: z.string().optional(),
+  description: z.string().optional(),
+  required: z.boolean().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
+});
+
+const a2aAgentCapabilitiesSchema = z.object(
+  {
+    streaming: z.boolean().optional(),
+    pushNotifications: z.boolean().optional(),
+    extensions: z.array(a2aAgentExtensionSchema).optional(),
+    extendedAgentCard: z.boolean().optional(),
+  },
+  { error: 'is required by the A2A 1.0 agent card (an object; {} declares no capabilities).' }
+);
+
+const a2aAgentSkillSchema = z.object({
+  id: a2aRequiredString,
+  name: a2aRequiredString,
+  description: a2aRequiredString,
+  tags: a2aRequiredList(z.string()),
+  examples: z.array(z.string()).optional(),
+  inputModes: z.array(z.string()).optional(),
+  outputModes: z.array(z.string()).optional(),
+  securityRequirements: z.array(a2aSecurityRequirementSchema).optional(),
+});
+
+const a2aAgentCardSignatureSchema = z.object({
+  protected: a2aRequiredString,
+  signature: a2aRequiredString,
+  header: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * GS2-76 — one A2A **1.0** `AgentCard` in its JSON (ProtoJSON, camelCase) form: the document served
+ * at `/.well-known/agent-card.json`. Required fields follow the `REQUIRED` annotations of
+ * `specification/a2a.proto` at A2A v1.0.1, with spec §5.7's reading (present, set, and a required
+ * list non-empty).
+ *
+ * The schema is ours because `@a2a-js/sdk` ships no validator — its `AgentCard.fromJSON` is a codec
+ * that defaults anything missing and never rejects — and because the SDK is not a dependency of
+ * `core`. Its drift from the SDK's own type is caught at compile time in the agent package
+ * (`modules/a2a/agentCard.ts`), where the SDK is a dependency.
+ *
+ * Objects are `z.object`, not `z.strictObject`: spec §5.7 says implementations SHOULD ignore
+ * unrecognised fields, so a card written against a later 1.x is not refused here. The loader keeps
+ * the raw value, so such a field is not stripped either.
+ */
+export const agentCardSchema = z.object(
+  {
+    name: a2aRequiredString,
+    description: a2aRequiredString,
+    supportedInterfaces: a2aRequiredList(a2aAgentInterfaceSchema),
+    provider: a2aAgentProviderSchema.optional(),
+    version: a2aRequiredString,
+    documentationUrl: z.string().optional(),
+    capabilities: a2aAgentCapabilitiesSchema,
+    securitySchemes: z.record(z.string(), a2aSecuritySchemeSchema).optional(),
+    securityRequirements: z.array(a2aSecurityRequirementSchema).optional(),
+    defaultInputModes: a2aRequiredList(z.string()),
+    defaultOutputModes: a2aRequiredList(z.string()),
+    skills: a2aRequiredList(a2aAgentSkillSchema),
+    signatures: z.array(a2aAgentCardSignatureSchema).optional(),
+    iconUrl: z.string().optional(),
+  },
+  { error: 'agentCard must be an A2A 1.0 AgentCard object.' }
+);
+
+/**
+ * GS2-76 — the config form of an A2A 1.0 `AgentCard` (JSON, camelCase), derived from
+ * {@link agentCardSchema} so the type and the validator cannot drift. See `GthConfig.agentCard`.
+ */
+export type AgentCardConfig = z.input<typeof agentCardSchema>;
+
 const commandsSchema = z.object({
   pr: prCommandSchema.optional(),
   review: reviewCommandSchema.optional(),
@@ -1562,6 +1759,18 @@ export const rawGthConfigSchema = z.looseObject({
   // config that already declares subagents keeps validating, and a run that declares them says so
   // out loud (see `warnIfSubagentsCannotBeHonored`) instead of dropping them in silence.
   subagents: z.array(subagentSpecSchema).optional(),
+  // GS2-76 — this config's identity as an A2A 1.0 AgentCard, kept whole (see
+  // {@link agentCardSchema}). Read off the CHILD profile's config when it is spawned as a subagent;
+  // absent, a card is synthesised from the parent's `subagents` entry. Nothing dispatches subagents
+  // yet (GS2-25), so today the key is validated and otherwise unread.
+  agentCard: agentCardSchema.optional(),
+  // GS2-76 — `false` opts this profile out of being spawned as a subagent. DEFAULTS to `true`,
+  // applied at the read site (`isAvailableAsSubagent` in the agent package), not in DEFAULT_CONFIG,
+  // so the effective-config snapshot never churns (à la GS2-34 injectModelContext). On the profile
+  // config, not inside the card: it is gaunt-sloth policy, not part of the A2A identity.
+  availableAsSubagent: z
+    .boolean({ error: 'availableAsSubagent must be true or false.' })
+    .optional(),
 });
 
 /**

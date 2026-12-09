@@ -1808,6 +1808,19 @@ const ADDITIVE_ARRAY_FIELDS: ReadonlySet<string> = new Set(['allowDirs', 'aiigno
  */
 const APPROVAL_RESTRICTIVE_LIST_PATH = /(^|\.)approvals\.(deny|escalate)$/;
 
+/**
+ * GS2-76 — plain-object config values that a higher-precedence layer REPLACES whole instead of
+ * merging field-wise. Keyed by dotted path from the config root, under the same NAMESPACE CAVEAT as
+ * {@link ADDITIVE_ARRAY_FIELDS}.
+ *
+ * | object field | rationale                                                                     |
+ * | ------------ | ----------------------------------------------------------------------------- |
+ * | `agentCard`  | one A2A card is one identity: a field merge would splice a lower layer's      |
+ * |              | provider, security schemes or signatures into another layer's card, and a     |
+ * |              | spliced card no longer matches its own JWS signature                          |
+ */
+const REPLACE_WHOLE_OBJECT_FIELDS: ReadonlySet<string> = new Set(['agentCard']);
+
 /** Whether the array at this dotted path accumulates across layers instead of being replaced. */
 function isAdditiveArrayField(fieldPath: string): boolean {
   return ADDITIVE_ARRAY_FIELDS.has(fieldPath) || APPROVAL_RESTRICTIVE_LIST_PATH.test(fieldPath);
@@ -1906,7 +1919,11 @@ function deepMerge<T extends Record<string, unknown>>(
     const sourceValue = mergeApprovalsFieldWise ? expandApprovalsScalar(source[key]) : source[key];
     const targetValue = mergeApprovalsFieldWise ? expandApprovalsScalar(target[key]) : target[key];
 
-    if (isMergeableObject(sourceValue) && isMergeableObject(targetValue)) {
+    if (
+      isMergeableObject(sourceValue) &&
+      isMergeableObject(targetValue) &&
+      !REPLACE_WHOLE_OBJECT_FIELDS.has(fieldPath)
+    ) {
       // Recursively merge nested PLAIN objects (an instance on either side falls through to the
       // override branch below, which hands the source value over untouched — CFG-71).
       result[key] = deepMerge(

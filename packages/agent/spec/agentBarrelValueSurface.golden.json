@@ -18,12 +18,32 @@
       "kind": "string"
     },
     {
+      "name": "IN_PROCESS_PROTOCOL_BINDING",
+      "kind": "string"
+    },
+    {
+      "name": "IN_PROCESS_URL_SCHEME",
+      "kind": "string"
+    },
+    {
+      "name": "InProcessTransport",
+      "kind": "class"
+    },
+    {
       "name": "MIDDLEWARE_INJECTED_KEY",
       "kind": "string"
     },
     {
       "name": "OAuthClientProviderImpl",
       "kind": "class"
+    },
+    {
+      "name": "SYNTHESISED_AGENT_CARD_VERSION",
+      "kind": "string"
+    },
+    {
+      "name": "SYNTHESISED_SKILL_TAG",
+      "kind": "string"
     },
     {
       "name": "buildReadlineSlashContext",
@@ -74,6 +94,10 @@
       "kind": "function"
     },
     {
+      "name": "isAvailableAsSubagent",
+      "kind": "function"
+    },
+    {
       "name": "isMiddlewareInjected",
       "kind": "function"
     },
@@ -94,11 +118,23 @@
       "kind": "function"
     },
     {
+      "name": "resolveSubagentAgentCard",
+      "kind": "function"
+    },
+    {
       "name": "startAcpServer",
       "kind": "function"
     },
     {
       "name": "startAgUiServer",
+      "kind": "function"
+    },
+    {
+      "name": "synthesiseSubagentAgentCard",
+      "kind": "function"
+    },
+    {
+      "name": "toSdkAgentCard",
       "kind": "function"
     }
   ]
