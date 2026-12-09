@@ -148,6 +148,11 @@ class StubAgentExecutor implements AgentExecutor {
     }
   };
 
+  /** Let a `block` execution return without a cancel, so an abort cell can clean up after itself. */
+  releaseBlocked(): void {
+    this.release?.();
+  }
+
   cancelTask = async (taskId: string, bus: ExecutionEventBus): Promise<void> => {
     bus.publish(
       AgentEvent.statusUpdate({
@@ -426,4 +431,132 @@ describe('GS2-76 — InProcessTransport', () => {
     ).rejects.toThrow();
     expect(sendSpy).not.toHaveBeenCalled();
   });
+});
+
+/** How long an aborted call may take to settle. Generous for CI, far below the hang guard. */
+const ABORT_BOUND_MS = 250;
+
+/** `'pending'` if `promise` has not settled within `ms`, else how it settled. */
+const settledWithin = (promise: Promise<unknown>, ms: number): Promise<string> =>
+  Promise.race([
+    promise.then(
+      () => 'resolved',
+      (error: unknown) => `rejected ${(error as Error)?.name}`
+    ),
+    new Promise<string>((resolve) => setTimeout(() => resolve('pending'), ms)),
+  ]);
+
+/**
+ * GS2-25 — an abort releases a call that is already waiting, not only one that has not started.
+ * Each cell first shows the call really is waiting on the handler (so the release is the abort's
+ * doing), then aborts and requires an `AbortError` within {@link ABORT_BOUND_MS}.
+ */
+describe('GS2-25 — InProcessTransport releases a waiting caller on abort', () => {
+  let executor: StubAgentExecutor;
+  let handler: DefaultRequestHandler;
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    executor = new StubAgentExecutor();
+    handler = new DefaultRequestHandler(card(), new InMemoryTaskStore(), executor);
+  });
+
+  const makeTransport = async () => {
+    const { InProcessTransport } = await import('#src/modules/a2a/InProcessTransport.js');
+    return new InProcessTransport(handler);
+  };
+
+  it(
+    'a pending sendMessage rejects with AbortError when its signal aborts',
+    async () => {
+      executor.script = 'block';
+      const transport = await makeTransport();
+      const controller = new AbortController();
+      const call = transport.sendMessage(userRequest('long job'), { signal: controller.signal });
+      expect(await settledWithin(call, 50)).toBe('pending');
+      controller.abort();
+      expect(await settledWithin(call, ABORT_BOUND_MS)).toBe('rejected AbortError');
+      executor.releaseBlocked();
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a pending stream next() rejects with AbortError when its signal aborts',
+    async () => {
+      executor.script = 'block';
+      const transport = await makeTransport();
+      const controller = new AbortController();
+      const stream = transport.sendMessageStream(userRequest('long job'), {
+        signal: controller.signal,
+      });
+      expect((await stream.next()).value?.payload?.$case).toBe('task');
+      expect((await stream.next()).value?.payload?.$case).toBe('statusUpdate');
+      const waiting = stream.next();
+      expect(await settledWithin(waiting, 50)).toBe('pending');
+      controller.abort();
+      expect(await settledWithin(waiting, ABORT_BOUND_MS)).toBe('rejected AbortError');
+      executor.releaseBlocked();
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'listTasks passes through to the handler and returns isolated copies',
+    async () => {
+      executor.script = 'task';
+      const transport = await makeTransport();
+      const first = (await transport.sendMessage(userRequest('one'))) as Task;
+      const second = (await transport.sendMessage(userRequest('two'))) as Task;
+      const listed = await transport.listTasks({
+        tenant: '',
+        contextId: '',
+        status: TaskState.TASK_STATE_COMPLETED,
+        pageToken: '',
+        statusTimestampAfter: undefined,
+      });
+      expect(listed.tasks.map((t) => t.id).sort()).toEqual([first.id, second.id].sort());
+      listed.tasks[0].status!.state = TaskState.TASK_STATE_FAILED;
+      const again = await transport.getTask({ tenant: '', id: listed.tasks[0].id });
+      expect(again.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'resubscribeTask yields the live task, follows it to CANCELED, and is released by an abort',
+    async () => {
+      executor.script = 'block';
+      const transport = await makeTransport();
+      const first = (await transport.sendMessage(userRequest('long job', true))) as Task;
+
+      // Follows the task to its end.
+      const followed = transport.resubscribeTask({ tenant: '', id: first.id });
+      const head = await followed.next();
+      expect(head.value?.payload?.$case).toBe('task');
+      expect((head.value?.payload as { value: Task }).value.id).toBe(first.id);
+
+      // A second subscriber is released by its own abort while the task is still running.
+      const controller = new AbortController();
+      const aborted = transport.resubscribeTask(
+        { tenant: '', id: first.id },
+        { signal: controller.signal }
+      );
+      expect((await aborted.next()).value?.payload?.$case).toBe('task');
+      const waiting = aborted.next();
+      expect(await settledWithin(waiting, 50)).toBe('pending');
+      controller.abort();
+      expect(await settledWithin(waiting, ABORT_BOUND_MS)).toBe('rejected AbortError');
+
+      await transport.cancelTask({ tenant: '', id: first.id, metadata: undefined });
+      const rest: StreamResponse[] = [];
+      for await (const event of followed) rest.push(event);
+      const states = rest
+        .filter((e) => e.payload?.$case === 'statusUpdate')
+        .map((e) => (e.payload as { value: { status: { state: TaskState } } }).value.status.state);
+      expect(states.at(-1)).toBe(TaskState.TASK_STATE_CANCELED);
+    },
+    HANG_GUARD_MS
+  );
 });

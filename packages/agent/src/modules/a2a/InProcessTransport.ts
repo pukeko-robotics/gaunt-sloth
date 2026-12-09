@@ -32,8 +32,10 @@
  *   remote client receives over the network too. This transport keeps that parity rather than
  *   turning FAILED into an exception, so a caller handles a failed subagent the way it handles a
  *   failed external agent.
- * - **Abort.** `options.signal` is honoured before a call and between stream events. Stopping a
- *   running task is `cancelTask`, as on the wire.
+ * - **Abort.** `options.signal` is honoured before a call, while a unary call is pending, and while
+ *   a stream is waiting for its next event: the caller's promise rejects with the signal's reason
+ *   (an `AbortError`) as soon as it aborts. Stopping a running task is still `cancelTask`, as on
+ *   the wire; `untilAborted` below says why the two are separate.
  *
  * ## Unsupported in-process, and why
  *
@@ -116,7 +118,10 @@ export class InProcessTransport implements Transport {
     options?: RequestOptions
   ): Promise<SendMessageResult> {
     options?.signal?.throwIfAborted();
-    const result = await this.handler.sendMessage(structuredClone(params), this.context());
+    const result = await untilAborted(
+      this.handler.sendMessage(structuredClone(params), this.context()),
+      options?.signal
+    );
     return structuredClone(result);
   }
 
@@ -125,13 +130,10 @@ export class InProcessTransport implements Transport {
     options?: RequestOptions
   ): AsyncGenerator<StreamResponse, void, undefined> {
     options?.signal?.throwIfAborted();
-    for await (const event of this.handler.sendMessageStream(
-      structuredClone(params),
-      this.context()
-    )) {
-      options?.signal?.throwIfAborted();
-      yield structuredClone(event);
-    }
+    yield* abortableStream(
+      this.handler.sendMessageStream(structuredClone(params), this.context()),
+      options?.signal
+    );
   }
 
   async createTaskPushNotificationConfig(
@@ -164,17 +166,32 @@ export class InProcessTransport implements Transport {
 
   async getTask(params: GetTaskRequest, options?: RequestOptions): Promise<Task> {
     options?.signal?.throwIfAborted();
-    return structuredClone(await this.handler.getTask(structuredClone(params), this.context()));
+    return structuredClone(
+      await untilAborted(
+        this.handler.getTask(structuredClone(params), this.context()),
+        options?.signal
+      )
+    );
   }
 
   async cancelTask(params: CancelTaskRequest, options?: RequestOptions): Promise<Task> {
     options?.signal?.throwIfAborted();
-    return structuredClone(await this.handler.cancelTask(structuredClone(params), this.context()));
+    return structuredClone(
+      await untilAborted(
+        this.handler.cancelTask(structuredClone(params), this.context()),
+        options?.signal
+      )
+    );
   }
 
   async listTasks(params: ListTasksRequest, options?: RequestOptions): Promise<ListTasksResponse> {
     options?.signal?.throwIfAborted();
-    return structuredClone(await this.handler.listTasks(structuredClone(params), this.context()));
+    return structuredClone(
+      await untilAborted(
+        this.handler.listTasks(structuredClone(params), this.context()),
+        options?.signal
+      )
+    );
   }
 
   async *resubscribeTask(
@@ -182,15 +199,93 @@ export class InProcessTransport implements Transport {
     options?: RequestOptions
   ): AsyncGenerator<StreamResponse, void, undefined> {
     options?.signal?.throwIfAborted();
-    for await (const event of this.handler.resubscribe(structuredClone(params), this.context())) {
-      options?.signal?.throwIfAborted();
-      yield structuredClone(event);
-    }
+    yield* abortableStream(
+      this.handler.resubscribe(structuredClone(params), this.context()),
+      options?.signal
+    );
   }
 
   /** A fresh per-call server context; see "Server call context" in the module docs. */
   private context(): ServerCallContext {
     return new ServerCallContext({ requestedVersion: A2A_PROTOCOL_VERSION, user: this.user });
+  }
+}
+
+/**
+ * GS2-25 — settle with `pending`, or reject with the signal's reason the moment it aborts,
+ * whichever comes first.
+ *
+ * **Why the transport races the signal rather than only checking it.** A network transport's
+ * request is cancelled by the platform when its signal aborts. In-process there is nothing to
+ * cancel: the handler's promise is simply awaited, and a check made before the call cannot see an
+ * abort that arrives during it. A parent whose `gth_subagent` call was stopped would then wait for
+ * the child's next event, or for the whole child run, before its own tool returned: a hang the
+ * user sees after pressing stop.
+ *
+ * **What it does not do.** It releases the CALLER only. The handler's work, and the child run
+ * behind it, carry on until `cancelTask` stops them, exactly as a remote agent carries on after a
+ * client drops its connection. The losing promise is given a no-op rejection handler so its later
+ * failure is not reported as unhandled, and the abort listener is removed once the race is
+ * settled, so a long stream does not pile listeners onto one signal.
+ */
+function untilAborted<T>(pending: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return pending;
+  if (signal.aborted) {
+    pending.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      pending.catch(() => undefined);
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    pending.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
+/**
+ * GS2-25 — a handler stream re-yielded as clones, with each wait for the next event raced against
+ * the signal by {@link untilAborted}.
+ *
+ * On an abort the source is left pending, so it is closed without being awaited: an async
+ * generator queues `return()` behind its pending `next()`, and awaiting that would wait for the
+ * very event the abort exists not to wait for. On an ordinary early exit by the consumer, the
+ * source is closed and awaited, as `for await` would.
+ */
+async function* abortableStream(
+  source: AsyncGenerator<StreamResponse, void, undefined>,
+  signal: AbortSignal | undefined
+): AsyncGenerator<StreamResponse, void, undefined> {
+  let finished = false;
+  try {
+    for (;;) {
+      const next = await untilAborted(source.next(), signal);
+      if (next.done) {
+        finished = true;
+        return;
+      }
+      signal?.throwIfAborted();
+      yield structuredClone(next.value);
+    }
+  } finally {
+    if (!finished) {
+      const closing = source.return(undefined);
+      if (signal?.aborted) {
+        closing.catch(() => undefined);
+      } else {
+        await closing;
+      }
+    }
   }
 }
 
