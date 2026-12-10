@@ -75,6 +75,16 @@ describe('GS2-125 — resolvers resolve a2aAgents headers', () => {
     ['agentId', { agentUrl: 'http://127.0.0.1:1/a2a' }, 'a2aAgents.peer: agentId must be set'],
     ['agentUrl', { agentId: 'peer' }, 'a2aAgents.peer: agentUrl must be set'],
     ['both', { headers: { 'X-Lit': 'x' } }, 'a2aAgents.peer: agentId and agentUrl must be set'],
+    [
+      'an empty agentId',
+      { agentId: '', agentUrl: 'http://127.0.0.1:1/a2a' },
+      'a2aAgents.peer: agentId must be set',
+    ],
+    [
+      'an empty agentUrl',
+      { agentId: 'peer', agentUrl: '' },
+      'a2aAgents.peer: agentUrl must be set',
+    ],
   ])(
     'a merged entry missing %s refuses the tool set, naming the entry',
     async (_case, entry, message) => {

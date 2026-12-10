@@ -16,6 +16,12 @@ const SENTINEL = 'gs2-125-sentinel-secret-value';
  */
 const SENTINEL_EXPR = `${JSON.stringify([...SENTINEL].reverse().join(''))}.split("").reverse().join("")`;
 
+/** How many of this process's live handles of a kind keep the event loop alive. */
+const activeResources = (kind: string): number =>
+  process.getActiveResourcesInfo().filter((resource) => resource === kind).length;
+const activePipes = (): number => activeResources('PipeWrap');
+const activeTimeouts = (): number => activeResources('Timeout');
+
 describe('GS2-125 — resolveSecretValue', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -183,6 +189,79 @@ describe('GS2-125 — resolveSecretValue', () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+
+    // Two grandchildren: one that stays in the command's process group (killed with it on POSIX),
+    // and one that leaves it (`detached`, so `setsid`), which no group kill reaches. The second is
+    // what proves OUR end of the pipe is released at the deadline, on every platform.
+    it.each([
+      ['stays in the process group', false],
+      ['leaves the process group', true],
+    ])(
+      'a grandchild that %s and holds stdout neither delays the refusal nor keeps the process alive',
+      async (_case, escapesGroup) => {
+        const { resolveSecretValue } = await import('#src/config/secretRef.js');
+        const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+        const pidFile = join(dir, 'grandchild-pid');
+        let grandchildPid: number | undefined;
+        const leavesGroup = escapesGroup && process.platform !== 'win32';
+        try {
+          // The child starts a grandchild that INHERITS its stdout, records the grandchild's pid,
+          // and both sleep 30 s: a wrapper script whose inner tool is stuck on a prompt.
+          const grandchild = 'setTimeout(()=>{},30000)';
+          const script =
+            `const g=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(grandchild)}],` +
+            `{stdio:["ignore","inherit","inherit"],detached:${leavesGroup}});` +
+            `require("node:fs").writeFileSync(process.argv[1],String(g.pid));setTimeout(()=>{},30000)`;
+          const pipesBefore = activePipes();
+          const started = Date.now();
+          const error = await resolveSecretValue(
+            { fromCommand: [node, '-e', script, pidFile] },
+            { label: 'lbl', timeoutMs: 1500 }
+          ).then(
+            () => undefined,
+            (e: unknown) => e as Error
+          );
+          const elapsed = Date.now() - started;
+          grandchildPid = Number(readFileSync(pidFile, 'utf8'));
+
+          expect(error?.message).toMatch(/timed out: it did not finish within 1500 ms\.$/);
+          expect(elapsed).toBeLessThan(3500);
+          // Nothing of the command's is left keeping this process's event loop alive: our ends of
+          // its pipes are closed even though the grandchild may still hold the other ends.
+          await vi.waitFor(() => expect(activePipes()).toBeLessThanOrEqual(pipesBefore), {
+            timeout: 2000,
+          });
+          if (process.platform !== 'win32' && !leavesGroup) {
+            // POSIX: the command ran in its own process group and the whole group was killed.
+            const gpid = grandchildPid;
+            await vi.waitFor(() => expect(() => process.kill(gpid, 0)).toThrow(), {
+              timeout: 2000,
+            });
+          }
+        } finally {
+          if (grandchildPid !== undefined) {
+            try {
+              process.kill(grandchildPid);
+            } catch {
+              // already gone
+            }
+          }
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }
+    );
+
+    it('a command that succeeds leaves no deadline timer behind', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const timersBefore = activeTimeouts();
+      const value = await resolveSecretValue(
+        { fromCommand: [node, '-e', 'process.stdout.write("ok")'] },
+        { label: 'lbl', timeoutMs: 60_000 }
+      );
+      expect(value).toBe('ok');
+      // A timer left armed would hold the CLI open for up to `timeoutMs` after a successful run.
+      expect(activeTimeouts()).toBeLessThanOrEqual(timersBefore);
     });
 
     it('output over the size limit fails saying so, not that it could not run', async () => {

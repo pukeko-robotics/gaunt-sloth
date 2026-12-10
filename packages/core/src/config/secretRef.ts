@@ -17,16 +17,16 @@
  *
  * WHAT NEVER HAPPENS: the resolved value is never logged, printed, or placed in an error. Every
  * failure is a fresh {@link SecretReferenceError} naming the label and the reference (the env var
- * name, or the argv) and, for a command, its exit code, signal or timeout. Node's own `execFile`
- * error is deliberately NOT rethrown or attached as `cause`: it carries the child's stdout and
- * stderr, and its message embeds stderr, so any printer that walks a cause chain would leak.
+ * name, or the argv) and, for a command, its exit code, signal or timeout. No error object from
+ * the child process is rethrown or attached as `cause`, and the command's stderr is never read,
+ * so nothing that walks a cause chain can reach the command's output.
  * Callers must not write a resolved value back into the config object either, because the config
  * is what `gth config print` and `/debug-dump` serialise.
  *
  * The zod schema for the same shape is `secretValueSchema` in `schema.ts` (which must stay free of
  * process and filesystem access, so it cannot live here).
  */
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { env as systemEnv } from '#src/utils/systemUtils.js';
 
 /** Read the secret from the named environment variable. */
@@ -111,6 +111,30 @@ export function describeSecretReference(value: unknown): string {
   return 'an unrecognised value';
 }
 
+const IS_WINDOWS = process.platform === 'win32';
+
+/**
+ * Kill a timed-out command and, on POSIX, everything it started. The command is spawned detached,
+ * which makes it the leader of a new process group, so signalling the negative pid reaches a
+ * grandchild that would otherwise outlive the deadline. If the group is already gone, or on
+ * Windows (no process groups; `kill` terminates the direct child only), the child is killed alone.
+ *
+ * Trade-off of `detached` on POSIX: it also calls `setsid`, so the command has no controlling
+ * terminal. A helper that prompts through `/dev/tty` cannot; one that opens a named tty (pinentry
+ * via `GPG_TTY`) or prompts through a desktop agent (libsecret, macOS Keychain) is unaffected.
+ */
+function killCommandTree(child: ChildProcess): void {
+  if (!IS_WINDOWS && child.pid !== undefined) {
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+      return;
+    } catch {
+      // The group is gone or was never formed; fall through to the direct child.
+    }
+  }
+  child.kill('SIGKILL');
+}
+
 function runSecretCommand(
   argv: readonly string[],
   timeoutMs: number,
@@ -126,52 +150,23 @@ function runSecretCommand(
       if (deadline) clearTimeout(deadline);
       rejectPromise(new SecretReferenceError(`${label}: ${reference} ${why}.`));
     };
-    let child: ReturnType<typeof execFile>;
+    let child: ChildProcess;
     try {
-      // No `timeout` option: execFile's timeout only sends `killSignal` and then waits for the
-      // child to exit and its stdio to close, so a command that ignores SIGTERM, or a grandchild
-      // holding stdout open, would run past it, and the error would blame the wrong cause. The
-      // deadline below settles the promise ITSELF at `timeoutMs` and then kills the child outright.
-      child = execFile(
-        argv[0],
-        argv.slice(1),
-        {
-          shell: false,
-          windowsHide: true,
-          encoding: 'utf8',
-          maxBuffer: SECRET_COMMAND_MAX_OUTPUT_BYTES,
-        },
-        (error, stdout) => {
-          if (settled) return;
-          if (error) {
-            // Build a fresh error from the fields that cannot carry the secret. See the module doc.
-            const failure = error as NodeJS.ErrnoException & {
-              signal?: NodeJS.Signals | null;
-              code?: number | string | null;
-            };
-            if (typeof failure.code === 'number') {
-              fail(`exited with code ${failure.code}`);
-            } else if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
-              fail(`printed more than ${SECRET_COMMAND_MAX_OUTPUT_BYTES} bytes and was stopped`);
-            } else if (typeof failure.code === 'string') {
-              fail(`could not be run (${failure.code})`);
-            } else if (failure.signal) {
-              fail(`was stopped by signal ${failure.signal}`);
-            } else {
-              fail('failed');
-            }
-            return;
-          }
-          const value = String(stdout).trimEnd();
-          if (value.length === 0) {
-            fail('printed nothing to stdout');
-            return;
-          }
-          settled = true;
-          if (deadline) clearTimeout(deadline);
-          resolvePromise(value);
-        }
-      );
+      // `spawn`, not `execFile`: execFile forwards only some spawn options and drops `detached`,
+      // and its own `timeout` only sends a signal and then waits for the child to exit and its
+      // stdio to close, so a command ignoring SIGTERM, or a grandchild holding stdout, ran past it.
+      // The deadline below settles the promise ITSELF at `timeoutMs` and then kills the command.
+      //
+      // stdin and stderr are 'ignore': nothing is written to the command (a command that reads
+      // stdin sees end-of-file at once), and stderr is never read, so it can carry nothing out.
+      // POSIX: `detached` gives the command its own process group (see killCommandTree). Not on
+      // Windows, where `detached` would open a new console instead.
+      child = spawn(argv[0], argv.slice(1), {
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        detached: !IS_WINDOWS,
+      });
     } catch (error) {
       // A synchronous spawn failure (for example an argv[0] containing a NUL byte). Its message
       // names only the argv, but it is rebuilt anyway so no error object from the child escapes.
@@ -179,12 +174,55 @@ function runSecretCommand(
       fail(`could not be run${code ? ` (${code})` : ''}`);
       return;
     }
+
+    // Release OUR end of the pipe before killing. A grandchild that inherited it (a wrapper
+    // script's `secret-tool` blocked on an unlock prompt, say) would otherwise keep the handle
+    // referenced and stop this process from exiting after the refusal.
+    const stop = (): void => {
+      child.stdout?.destroy();
+      killCommandTree(child);
+    };
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > SECRET_COMMAND_MAX_OUTPUT_BYTES) {
+        fail(`printed more than ${SECRET_COMMAND_MAX_OUTPUT_BYTES} bytes and was stopped`);
+        stop();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    // Build every failure from fields that cannot carry the secret. See the module doc.
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      fail(`could not be run${error.code ? ` (${error.code})` : ''}`);
+    });
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      if (code !== null && code !== 0) {
+        fail(`exited with code ${code}`);
+        return;
+      }
+      if (signal) {
+        fail(`was stopped by signal ${signal}`);
+        return;
+      }
+      const value = Buffer.concat(chunks).toString('utf8').trimEnd();
+      if (value.length === 0) {
+        fail('printed nothing to stdout');
+        return;
+      }
+      settled = true;
+      if (deadline) clearTimeout(deadline);
+      resolvePromise(value);
+    });
+
     deadline = setTimeout(() => {
       fail(`timed out: it did not finish within ${timeoutMs} ms`);
-      child.kill('SIGKILL');
+      stop();
     }, timeoutMs);
-    // Nothing is written to the child; close its stdin so a command that reads it does not wait.
-    child.stdin?.end();
   });
 }
 
@@ -193,7 +231,7 @@ function runSecretCommand(
  *
  * - A literal string is returned as given.
  * - `{ fromEnv }` reads `options.env` (default `systemUtils.env`); an unset or empty variable fails.
- * - `{ fromCommand }` runs the argv with no shell (`execFile`, so `$HOME`, `*` and `$(…)` reach
+ * - `{ fromCommand }` runs the argv with no shell (`spawn`, so `$HOME`, `*` and `$(…)` reach
  *   the program literally) within `options.timeoutMs`. A non-zero exit, a signal, the timeout,
  *   or empty output after trimming trailing whitespace fails.
  *

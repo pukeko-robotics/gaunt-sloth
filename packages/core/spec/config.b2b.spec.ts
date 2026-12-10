@@ -221,6 +221,37 @@ describe('config B2b behavior changes', () => {
       expect(consoleUtilsMock.displayError).not.toHaveBeenCalled();
     });
 
+    it('GS2-125: a headers map merges header by header across layers (an inherited sibling is kept)', async () => {
+      setupGlobalAndProject(
+        {
+          a2aAgents: {
+            peer: {
+              agentId: 'peer',
+              agentUrl: 'https://prod.example/a2a',
+              headers: {
+                Authorization: { fromEnv: 'GLOBAL_AUTH' },
+                'X-Keep': 'inherited',
+              },
+            },
+          },
+        },
+        {
+          llm: { type: 'vertexai' },
+          a2aAgents: {
+            peer: { headers: { Authorization: { fromEnv: 'CI_AUTH' }, 'X-New': 'added' } },
+          },
+        }
+      );
+      const { initConfig } = await import('#src/config.js');
+      const config = await initConfig({});
+      // The MAP is a plain record and merges by key; only each reference VALUE is atomic.
+      expect(config.a2aAgents?.peer.headers).toEqual({
+        Authorization: { fromEnv: 'CI_AUTH' },
+        'X-Keep': 'inherited',
+        'X-New': 'added',
+      });
+    });
+
     it('GS2-125: a secret reference in a higher layer REPLACES one of the other kind, never merges with it', async () => {
       setupGlobalAndProject(
         {
