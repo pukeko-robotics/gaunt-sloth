@@ -8,7 +8,14 @@
  * exactly what ruling 6 is about.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Role, TaskState, type Message, type SendMessageRequest, type Task } from '@a2a-js/sdk';
@@ -95,7 +102,10 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  workDir = mkdtempSync(join(tmpdir(), 'gs2-25-executor-spec-'));
+  // realpath after mkdtemp: on macOS `os.tmpdir()` resolves through a symlink (/var ->
+  // /private/var), and the filesystem toolkit compares the real path against its allowed
+  // directories, so an unresolved project dir makes the child's writes refused.
+  workDir = realpathSync(mkdtempSync(join(tmpdir(), 'gs2-25-executor-spec-')));
   priorInitCwd = process.env.INIT_CWD;
   process.env.INIT_CWD = workDir;
   setProjectDir(workDir);
@@ -266,8 +276,11 @@ describe('GthSubagentExecutor — the task lifecycle', () => {
 
       const done = (await transport.sendMessage(followUp(parked, [{ type: 'approve' }]))) as Task;
       expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
-      expect(readFileSync(join(workDir, 'child.txt'), 'utf-8')).toBe('from the child');
+      // A refused write is an ordinary tool observation, so the child still COMPLETES. Read its
+      // answer first: a refusal then fails here, naming itself, rather than as a missing file.
       expect(artifactText(done)).toMatch(/^final: /);
+      expect(artifactText(done)).not.toMatch(/Error writing file|Access denied/);
+      expect(readFileSync(join(workDir, 'child.txt'), 'utf-8')).toBe('from the child');
     },
     HANG_GUARD_MS
   );
@@ -315,6 +328,27 @@ describe('GthSubagentExecutor — the task lifecycle', () => {
         .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
         .join('');
       expect(text).toContain('child model exploded');
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'refuses a profile whose resolved config says availableAsSubagent: false, as a FAILED task',
+    async () => {
+      const { transport, model } = await harness({
+        step: () => new AIMessage('the opted-out child ran'),
+        parentTools: await parentToolsFor(baseConfig()),
+        childConfig: { availableAsSubagent: false },
+      });
+      const failed = (await transport.sendMessage(dispatch('anything'))) as Task;
+      expect(failed.status?.state).toBe(TaskState.TASK_STATE_FAILED);
+      const text = failed.status?.message?.parts
+        .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
+        .join('');
+      expect(text).toContain('not available as a subagent');
+      // Refused before the child was built: its model was never bound or called.
+      expect(model.calls).toHaveLength(0);
+      expect(model.bound).toHaveLength(0);
     },
     HANG_GUARD_MS
   );

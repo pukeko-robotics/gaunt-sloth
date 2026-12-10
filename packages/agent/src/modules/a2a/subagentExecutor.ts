@@ -77,6 +77,7 @@ import type {
 import { CHECKLIST_TOOL_NAME } from '@gaunt-sloth/core/core/outstandingWork.js';
 import { getNewRunnableConfig } from '@gaunt-sloth/core/utils/llmUtils.js';
 import { getDefaultTools } from '#src/builtInToolsConfig.js';
+import { isAvailableAsSubagent } from '#src/modules/a2a/agentCard.js';
 import { createResolvers } from '#src/resolvers.js';
 
 /** The parent's dispatch tool. A child never binds it: that is the nesting cap. */
@@ -434,6 +435,14 @@ export class GthSubagentExecutor implements AgentExecutor {
       throw new Error(`A subagent dispatch must carry ${SUBAGENT_DISPATCH_DATA_KEY}.profile.`);
     }
     const { config: resolved } = await this.resolveProfile(request.profile, this.parent.overrides);
+    // The tool never offers such a profile. The executor refuses it as well, so a caller that
+    // reaches the transport some other way still cannot spawn a profile that opted out. Checked
+    // before anything is built or registered, and the throw becomes a FAILED task.
+    if (!isAvailableAsSubagent(resolved)) {
+      throw new Error(
+        `Profile "${request.profile}" is not available as a subagent (availableAsSubagent: false).`
+      );
+    }
     // The child's own `tools` objects never bind: `init` would add them beside the resolver's.
     // Their names still count as what the child asks for.
     const { tools: childOwnTools, ...childConfig } = resolved;
