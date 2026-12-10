@@ -692,7 +692,7 @@ lines are suppressed** (`tui/components/App.tsx`): the agent's per-turn `INFO` o
 tools`, `Loaded tools`, `Loaded middleware`, `Workdir`, `Model`, `Thinking…` — duplicates what the
 TUI already renders (live tool-call cards, the checklist panel, the status-bar spinner), so echoing it
 into the transcript is redundant noise (DL-2 progressive disclosure, DL-10 budget). **`WARNING` and
-`ERROR` still surface** — e.g. the notice that a configured `subagents` block is not dispatched —
+`ERROR` still surface** — e.g. the notice that a declared `subagents` entry cannot be offered —
 because those are signal, not chatter (DL-1 no important action is silent). Plain (non-TUI) CLI keeps all levels via
 `defaultStatusCallback`, which does its own level filtering; the suppression is TUI-only.
 
@@ -1167,6 +1167,15 @@ Auto-mode**.
   fixed header, so it costs no permanent estate; the `withDescription` idiom in `debugRender.ts`).
   A tab that overviews something another tab details **must name that other tab** so the two don't
   read as duplicates.
+- **Subagents tab (GS2-25).** One node per `gth_subagent` dispatch: the subagent's name, its task,
+  any per-dispatch tool restriction, then what the child did — each of its tool calls with a status
+  glyph, its latest notice, the tail of its text while it runs — and its final answer. **A child's
+  activity lives here and only here (DL-4 inspectability without DL-10 noise):** the conversation
+  shows the parent's own `gth_subagent` row and nothing the child did, because the child's working
+  is deliberately kept out of the parent's context, and drawing it in the turn would present calls
+  the parent never made as the parent's. A child's status line and its tools' live output take the
+  same route. Every child string on the tab is model-written, so it is redacted and then
+  neutralised where the tree is built, never at the renderer.
 - **MCP tab (TUI-C20).** The MCP-server *overview*: per connected server, its discovery
   `instructions` and the tools it contributes, shown by their server-prefixed names
   (`mcp__<server>_<tool>`) with a one-line description. It renders the **same** captured

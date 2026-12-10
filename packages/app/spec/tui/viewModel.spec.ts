@@ -305,6 +305,23 @@ describe('tui/viewModel foldEvents', () => {
       expect(next.segments).not.toBe(start.segments);
     });
   });
+
+  it('ignores subagent_event: a child’s tool calls, output and text never draw in the parent’s turn', async () => {
+    const { foldEventSequence } = await import('#src/tui/viewModel.js');
+    const child = (event: AgentStreamEvent): AgentStreamEvent => ({
+      type: 'subagent_event',
+      parentId: 'p1',
+      event,
+    });
+    const vm = foldEventSequence([
+      { type: 'text', delta: 'parent' },
+      child({ type: 'tool_start', id: 'c1', name: 'read_file' }),
+      child({ type: 'tool_output', id: 'c1', name: 'read_file', chunk: 'out' }),
+      child({ type: 'tool_result', id: 'c1', content: 'r' }),
+      child({ type: 'text', delta: ' child' }),
+    ]);
+    expect(vm.segments).toEqual([{ kind: 'text', text: 'parent' }]);
+  });
 });
 
 describe('tui/viewModel foldSubagentTree', () => {
@@ -317,12 +334,12 @@ describe('tui/viewModel foldSubagentTree', () => {
     expect(initialSubagentTree()).toEqual({ nodes: [] });
   });
 
-  it('folds a `task` tool call into a subagent node (type + description + result)', async () => {
+  it('folds a `gth_subagent` tool call into a subagent node (type + description + result)', async () => {
     const { foldSubagentTree } = await import('#src/tui/viewModel.js');
     const tree = foldSubagentTree([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"researcher",' },
-      { type: 'tool_args', id: 's1', delta: '"description":"dig into X"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"researcher",' },
+      { type: 'tool_args', id: 's1', delta: '"task":"dig into X"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: 'found it' },
     ]);
@@ -333,8 +350,114 @@ describe('tui/viewModel foldSubagentTree', () => {
         description: 'dig into X',
         status: 'done',
         result: 'found it',
+        activity: [],
       },
     ]);
+  });
+
+  it('reads the tools restriction from the args', async () => {
+    const { foldSubagentTree } = await import('#src/tui/viewModel.js');
+    const tree = foldSubagentTree([
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      {
+        type: 'tool_args',
+        id: 's1',
+        delta: '{"subagent":"r","task":"t","tools":["read_file","gth_grep"]}',
+      },
+    ]);
+    expect(tree.nodes[0].tools).toEqual(['read_file', 'gth_grep']);
+  });
+
+  it('a call to a tool named `task` is no longer a subagent', async () => {
+    const { foldSubagentTree } = await import('#src/tui/viewModel.js');
+    const tree = foldSubagentTree([
+      { type: 'tool_start', id: 's1', name: 'task' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"r","task":"t"}' },
+    ]);
+    expect(tree.nodes).toEqual([]);
+  });
+
+  it('folds subagent_event into the node keyed by parentId: child tool starts and ends, text tail and notice', async () => {
+    const { foldSubagentTree } = await import('#src/tui/viewModel.js');
+    const tree = foldSubagentTree([
+      { type: 'tool_start', id: 'p1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 'p1', delta: '{"subagent":"alpha","task":"one"}' },
+      { type: 'tool_start', id: 'p2', name: 'gth_subagent' },
+      { type: 'tool_args', id: 'p2', delta: '{"subagent":"beta","task":"two"}' },
+      { type: 'subagent_event', parentId: 'p2', event: { type: 'text', delta: 'beta ' } },
+      {
+        type: 'subagent_event',
+        parentId: 'p2',
+        event: { type: 'tool_start', id: 'c1', name: 'read_file' },
+      },
+      { type: 'subagent_event', parentId: 'p2', event: { type: 'tool_end', id: 'c1' } },
+      {
+        type: 'subagent_event',
+        parentId: 'p2',
+        event: { type: 'tool_start', id: 'c2', name: 'write_file' },
+      },
+      {
+        type: 'subagent_event',
+        parentId: 'p2',
+        event: { type: 'tool_output', name: 'status', chunk: 'working', isNotice: true },
+      },
+      { type: 'subagent_event', parentId: 'p2', event: { type: 'text', delta: 'says hi' } },
+      // A child's events never make nodes of their own, even a child call named like the tool.
+      {
+        type: 'subagent_event',
+        parentId: 'p2',
+        event: { type: 'tool_start', id: 'c3', name: 'gth_subagent' },
+      },
+    ]);
+    expect(tree.nodes.map((n) => n.id)).toEqual(['p1', 'p2']);
+    expect(tree.nodes[0]).toMatchObject({ type: 'alpha', activity: [] });
+    expect(tree.nodes[0].tail).toBeUndefined();
+    expect(tree.nodes[1]).toMatchObject({
+      type: 'beta',
+      description: 'two',
+      tail: 'beta says hi',
+      notice: 'working',
+      activity: [
+        { id: 'c1', name: 'read_file', status: 'done' },
+        { id: 'c2', name: 'write_file', status: 'running' },
+        { id: 'c3', name: 'gth_subagent', status: 'running' },
+      ],
+    });
+  });
+
+  it('a subagent_event before the parent call is announced creates the node, and the call fills it in', async () => {
+    // The parent stream announces a tool call only once its round ends, which is after the child
+    // has run, so the child's events normally arrive first.
+    const { foldSubagentTree } = await import('#src/tui/viewModel.js');
+    const tree = foldSubagentTree([
+      {
+        type: 'subagent_event',
+        parentId: 'p1',
+        event: { type: 'tool_start', id: 'c1', name: 'read_file' },
+      },
+      { type: 'tool_start', id: 'p1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 'p1', delta: '{"subagent":"alpha","task":"one"}' },
+      { type: 'tool_result', id: 'p1', content: 'answer' },
+    ]);
+    expect(tree.nodes).toHaveLength(1);
+    expect(tree.nodes[0]).toMatchObject({
+      id: 'p1',
+      type: 'alpha',
+      description: 'one',
+      status: 'done',
+      result: 'answer',
+      activity: [{ id: 'c1', name: 'read_file', status: 'running' }],
+    });
+  });
+
+  it('keeps only the tail of a long child text', async () => {
+    const { foldSubagentTree, SUBAGENT_TEXT_TAIL_CHARS } = await import('#src/tui/viewModel.js');
+    const long = 'x'.repeat(1000) + 'END';
+    const tree = foldSubagentTree([
+      { type: 'subagent_event', parentId: 'p1', event: { type: 'text', delta: long } },
+    ]);
+    expect(tree.nodes[0].tail).toHaveLength(SUBAGENT_TEXT_TAIL_CHARS);
+    expect(tree.nodes[0].tail!.endsWith('END')).toBe(true);
   });
 
   it('ignores non-task tool calls entirely (only subagents land in the tree)', async () => {
@@ -352,10 +475,10 @@ describe('tui/viewModel foldSubagentTree', () => {
   it('tracks multiple subagents in first-spawned order, marking running vs done', async () => {
     const { foldSubagentTree } = await import('#src/tui/viewModel.js');
     const tree = foldSubagentTree([
-      { type: 'tool_start', id: 'a', name: 'task' },
-      { type: 'tool_args', id: 'a', delta: '{"subagent_type":"alpha","description":"first"}' },
-      { type: 'tool_start', id: 'b', name: 'task' },
-      { type: 'tool_args', id: 'b', delta: '{"subagent_type":"beta","description":"second"}' },
+      { type: 'tool_start', id: 'a', name: 'gth_subagent' },
+      { type: 'tool_args', id: 'a', delta: '{"subagent":"alpha","task":"first"}' },
+      { type: 'tool_start', id: 'b', name: 'gth_subagent' },
+      { type: 'tool_args', id: 'b', delta: '{"subagent":"beta","task":"second"}' },
       { type: 'tool_end', id: 'a' },
     ]);
     expect(tree.nodes.map((n) => n.id)).toEqual(['a', 'b']);
@@ -366,9 +489,9 @@ describe('tui/viewModel foldSubagentTree', () => {
   it('tolerates partial/invalid JSON args without throwing (defensive parse)', async () => {
     const { foldSubagentTree } = await import('#src/tui/viewModel.js');
     const tree = foldSubagentTree([
-      { type: 'tool_start', id: 's1', name: 'task' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
       // half-streamed JSON: not yet parseable
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"res' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"res' },
     ]);
     expect(tree.nodes).toHaveLength(1);
     expect(tree.nodes[0]).toMatchObject({
@@ -382,9 +505,9 @@ describe('tui/viewModel foldSubagentTree', () => {
   it('fills type/description as soon as the streamed args buffer becomes valid JSON', async () => {
     const { foldSubagentTree } = await import('#src/tui/viewModel.js');
     const tree = foldSubagentTree([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"res' },
-      { type: 'tool_args', id: 's1', delta: 'earcher","description":"go"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"res' },
+      { type: 'tool_args', id: 's1', delta: 'earcher","task":"go"}' },
     ]);
     expect(tree.nodes[0]).toMatchObject({ type: 'researcher', description: 'go' });
   });
@@ -392,7 +515,7 @@ describe('tui/viewModel foldSubagentTree', () => {
   it('does not mutate prior state (immutability for React ref-equality)', async () => {
     const { initialSubagentTree, foldSubagentTree } = await import('#src/tui/viewModel.js');
     const start = initialSubagentTree();
-    const next = foldSubagentTree([{ type: 'tool_start', id: 's1', name: 'task' }], start);
+    const next = foldSubagentTree([{ type: 'tool_start', id: 's1', name: 'gth_subagent' }], start);
     expect(start.nodes).toHaveLength(0);
     expect(next.nodes).toHaveLength(1);
     expect(next.nodes).not.toBe(start.nodes);

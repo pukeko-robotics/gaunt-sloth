@@ -30,7 +30,7 @@ const TAB_LABELS: Record<DebugTab, string> = {
 };
 
 export interface DebugPanelProps {
-  /** Subagent tree folded from `task` tool-call events. */
+  /** Subagent tree folded from `gth_subagent` tool calls and their `subagent_event`s. */
   subagents: SubagentTreeViewModel;
   /** Rendered lines for the "Chat history" tab (already split on newlines). */
   historyLines: string[];
@@ -113,15 +113,26 @@ export function debugPanelLines({
 
 /** Flatten the subagent tree into renderable lines for the bounded viewport. */
 function subagentLines(tree: SubagentTreeViewModel): string[] {
-  // No agent backend dispatches subagents in this release, so this tab has no producer and the
-  // empty state must not promise one — "yet" would read as "on the next turn". The tab and its
-  // fold are kept for the lean subagent primitive (GS2-25); see the `subagents` config key.
-  if (tree.nodes.length === 0) return ['(subagent dispatch is not available in this release)'];
+  // Subagents are dispatched by `gth_subagent`, which is offered only when the config declares
+  // `subagents`, so the empty state names that key.
+  if (tree.nodes.length === 0) {
+    return ['(no subagent has run in this session; subagents are declared with the subagents key)'];
+  }
+  // Every string below is already treated by the fold (REL-22), so it is painted as-is.
   const lines: string[] = [];
   for (const node of tree.nodes) {
     const marker = node.status === 'done' ? '✓' : '⋯';
     lines.push(`${marker} ${node.type}`);
     if (node.description) lines.push(`    ↳ ${node.description}`);
+    if (node.tools?.length) lines.push(`    tools: ${node.tools.join(', ')}`);
+    for (const call of node.activity) {
+      const callMarker = call.status === 'running' ? '⋯' : call.isError ? '✗' : '✓';
+      lines.push(`    ${callMarker} ${call.name || '(tool)'}`);
+    }
+    if (node.notice) lines.push(`    · ${node.notice}`);
+    if (node.tail && !node.result) {
+      for (const t of node.tail.split('\n')) lines.push(`    │ ${t}`);
+    }
     if (node.result) {
       // Indent each line of a (possibly multi-line) result under the node.
       for (const r of node.result.split('\n')) lines.push(`      ${r}`);

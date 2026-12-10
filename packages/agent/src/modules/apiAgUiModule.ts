@@ -1009,6 +1009,11 @@ export async function startAgUiServer(
             );
             break;
           }
+          case 'subagent_event':
+            // GS2-25 — a subagent's own activity. The client gets the parent's `gth_subagent` call
+            // and its final answer only; the child's calls are not part of this run. (This stream
+            // is the agent's own and never merges the subagent channel, so this is defensive.)
+            break;
         }
       }
 

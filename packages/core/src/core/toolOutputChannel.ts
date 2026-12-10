@@ -26,8 +26,17 @@
  * (residual c); and {@link setToolOutputSuppressed} lets the mounted TUI suppress a
  * post-unsubscribe straggler between turns instead of leaking it to raw stdout (residual d).
  *
+ * GS2-25 adds the subagent scope: inside a `gth_subagent` child, {@link emitToolOutput} re-routes
+ * to the subagent channel instead of this one, and {@link mergeToolOutputIntoEvents} merges both
+ * channels into the turn. See {@link emitToolOutput} for why.
+ *
  * @module
  */
+import {
+  currentSubagentScope,
+  emitSubagentEvent,
+  subscribeSubagentEvents,
+} from '#src/core/subagentEventChannel.js';
 import type { AgentStreamEvent } from '#src/core/types.js';
 import { displayError, displayInfo, displayWarning } from '#src/utils/consoleUtils.js';
 import { stdout } from '#src/utils/systemUtils.js';
@@ -105,8 +114,22 @@ export function setToolOutputSuppressed(value: boolean): void {
  * a warning via `displayWarning` and an error via `displayError` (TUI-C31 a). While the TUI is
  * mounted but no subscriber is attached (between turns), a no-subscriber emit is SUPPRESSED
  * rather than written raw over the managed frame (TUI-C31 d).
+ *
+ * **GS2-25 — inside a subagent scope the chunk is the child's, and it goes to the subagent channel
+ * instead, wrapped as a `subagent_event` for the parent call the child runs under.** A child runs
+ * the parent's own tool instances (ruling 6), so the child's shell calls this very function with
+ * the child's tool-call id, and the listener here is the parent turn's. Without the scope check,
+ * the TUI's turn fold receives a bare `tool_output` for an id the parent never announced, and its
+ * placeholder path draws a row for that call in the parent's live turn. The check runs before the
+ * listener for that reason. With no subagent subscriber the chunk is dropped rather than falling
+ * through to the default sink: a subagent's working stays out of the parent's surface.
  */
 export function emitToolOutput(chunk: GthToolOutputChunk): void {
+  const subagent = currentSubagentScope();
+  if (subagent) {
+    emitSubagentEvent(subagent.parentId, toEvent(chunk));
+    return;
+  }
   if (activeListener) {
     activeListener(chunk);
     return;
@@ -148,7 +171,8 @@ function toEvent(chunk: GthToolOutputChunk): AgentStreamEvent {
 
 /**
  * Merge live tool output into an agent event stream: subscribes to the channel for the
- * lifetime of `inner` and yields each emitted chunk as a `tool_output` event, interleaved
+ * lifetime of `inner` and yields each emitted chunk as a `tool_output` event (and, GS2-25, each
+ * subagent channel event as its `subagent_event`), interleaved
  * with `inner`'s own events in arrival order. Because tool child output arrives WHILE the
  * graph stream is awaiting its next message, the merge is push-based (a woken queue), so a
  * long-running command's output streams into the consumer live rather than batching until
@@ -172,10 +196,21 @@ export async function* mergeToolOutputIntoEvents(
     w?.();
   };
 
-  const unsubscribe = subscribeToolOutput((chunk) => {
+  const unsubscribeToolOutput = subscribeToolOutput((chunk) => {
     queue.push(toEvent(chunk));
     notify();
   });
+  // GS2-25 — the subagent channel is merged the same way, into the same queue, so a child's events
+  // keep their arrival order against the parent's and reach both TUI call sites with no second
+  // wiring.
+  const unsubscribeSubagent = subscribeSubagentEvents((event) => {
+    queue.push(event);
+    notify();
+  });
+  const unsubscribe = (): void => {
+    unsubscribeToolOutput();
+    unsubscribeSubagent();
+  };
 
   // Pump the inner stream into the same queue so both sources serialize in arrival order.
   const pump = (async () => {

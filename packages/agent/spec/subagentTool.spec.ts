@@ -24,7 +24,11 @@ import { tool, type StructuredToolInterface } from '@langchain/core/tools';
 import { MemorySaver } from '@langchain/langgraph';
 import { z } from 'zod';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
-import type { PendingToolInterrupt, ToolResolutionSession } from '@gaunt-sloth/core/core/types.js';
+import type {
+  AgentStreamEvent,
+  PendingToolInterrupt,
+  ToolResolutionSession,
+} from '@gaunt-sloth/core/core/types.js';
 import { peekProjectDir, setProjectDir } from '@gaunt-sloth/core/utils/systemUtils.js';
 
 vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
@@ -856,5 +860,231 @@ describe('gth_subagent — when it is offered, and what it says', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('"resting"');
     expect(warnings[0]).toContain('availableAsSubagent');
+  });
+});
+
+describe('gth_subagent — the subagent event channel', () => {
+  /**
+   * A tool that writes live output through the tool-output channel, the way the shell and custom
+   * tools do. The parent binds it, and the child profile names it, so the child runs the parent's
+   * instance (ruling 6). It is gated at `manual`, so the child calls it only after an approval round:
+   * its output is produced while the child resumes on a follow-up.
+   */
+  async function liveOutputTool(): Promise<StructuredToolInterface> {
+    const { emitToolOutput } = await import('@gaunt-sloth/core/core/toolOutputChannel.js');
+    return tool(
+      async (_args, config) => {
+        emitToolOutput({
+          toolCallId: (config as { toolCall?: { id?: string } }).toolCall?.id,
+          toolName: 'emit_live',
+          kind: 'output',
+          text: 'CHILD-LIVE-OUTPUT\n',
+        });
+        return 'emitted';
+      },
+      { name: 'emit_live', description: 'Writes live output.', schema: z.object({}) }
+    );
+  }
+
+  /** Run one parent turn through the TUI's own merge, as the TUI session does. */
+  async function tuiTurn(s: Session): Promise<AgentStreamEvent[]> {
+    const { mergeToolOutputIntoEvents } =
+      await import('@gaunt-sloth/core/core/toolOutputChannel.js');
+    const events: AgentStreamEvent[] = [];
+    for await (const event of mergeToolOutputIntoEvents(
+      s.runner.processMessagesWithEvents([new HumanMessage('go')])
+    )) {
+      events.push(event);
+    }
+    return events;
+  }
+
+  type ChildEvent = Extract<AgentStreamEvent, { type: 'subagent_event' }>;
+  const childEvents = (events: AgentStreamEvent[]): ChildEvent[] =>
+    events.filter((e): e is ChildEvent => e.type === 'subagent_event');
+  const parentCallId = (events: AgentStreamEvent[]): string | undefined =>
+    events.find(
+      (e): e is Extract<AgentStreamEvent, { type: 'tool_start' }> =>
+        e.type === 'tool_start' && e.name === 'gth_subagent'
+    )?.id;
+
+  it(
+    'a child’s own tool_output never reaches the parent’s turn: it arrives as a subagent_event for the parent call',
+    async () => {
+      const emitter = await liveOutputTool();
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'emit' }),
+        childStep: childCalls(['emit_live', {}]),
+        parentConfig: { tools: [emitter] },
+        childConfig: { tools: [emitter] },
+      });
+      const events = await tuiTurn(s);
+
+      // Not vacuous: the child really ran the parent's tool, and its output was produced.
+      const outputs = childEvents(events).filter(
+        (e) => e.event.type === 'tool_output' && e.event.chunk.includes('CHILD-LIVE-OUTPUT')
+      );
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0].parentId).toBe(parentCallId(events));
+      expect(parentCallId(events)).toMatch(/^call-gth_subagent-/);
+
+      // What would draw a row in the parent's turn: a bare tool_output, or a tool_start for a call
+      // other than the parent's own.
+      expect(events.filter((e) => e.type === 'tool_output')).toEqual([]);
+      expect(
+        events.filter((e) => e.type === 'tool_start').map((e) => (e as { name: string }).name)
+      ).toEqual(['gth_subagent']);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a child’s events after an approval round still reach the tree: its tool call and its final text',
+    async () => {
+      const emitter = await liveOutputTool();
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'emit' }),
+        childStep: childCalls(['emit_live', {}]),
+        parentConfig: { tools: [emitter] },
+        childConfig: { tools: [emitter] },
+      });
+      const events = await tuiTurn(s);
+
+      // The child's call was gated, so everything below happened on the follow-up.
+      expect(s.asked.map((p) => p.name)).toEqual(['emit_live']);
+      const inner = childEvents(events).map((e) => e.event);
+      expect(inner.some((e) => e.type === 'tool_result' && e.content === 'emitted')).toBe(true);
+      const text = inner
+        .filter((e): e is Extract<AgentStreamEvent, { type: 'text' }> => e.type === 'text')
+        .map((e) => e.delta)
+        .join('');
+      expect(text).toContain('final: emitted');
+      // And none of it is the parent's own text.
+      const parentText = events
+        .filter((e): e is Extract<AgentStreamEvent, { type: 'text' }> => e.type === 'text')
+        .map((e) => e.delta)
+        .join('');
+      expect(parentText).toBe('parent final: final: emitted');
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a child’s gth_status_update never reaches the parent’s screen: it arrives as a notice on the subagent channel',
+    async () => {
+      const { displayInfo } = await import('@gaunt-sloth/core/utils/consoleUtils.js');
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'report' }),
+        childStep: childCalls(['gth_status_update', { input: 'CHILD-STATUS-LINE' }]),
+        parentConfig: { builtInTools: { run_shell_command: false, gth_status_update: true } },
+        childConfig: { builtInTools: { gth_status_update: true } },
+      });
+      const events = await tuiTurn(s);
+
+      // Not vacuous: the child called the tool, and its line arrived as a child notice.
+      const notices = childEvents(events).filter(
+        (e) =>
+          e.event.type === 'tool_output' &&
+          e.event.isNotice === true &&
+          e.event.chunk === 'CHILD-STATUS-LINE'
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0].parentId).toBe(parentCallId(events));
+
+      const printed = (displayInfo as ReturnType<typeof vi.fn>).mock.calls.map(([m]) => String(m));
+      expect(printed.filter((m) => m.includes('CHILD-STATUS-LINE'))).toEqual([]);
+      const statused = s.status.mock.calls.map(([, m]) => String(m));
+      expect(statused.filter((m) => m.includes('CHILD-STATUS-LINE'))).toEqual([]);
+      expect(events.filter((e) => e.type === 'tool_output')).toEqual([]);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a child’s events on the dispatch itself reach the tree, keyed by the parent call',
+    async () => {
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'answer' }),
+        childStep: () => new AIMessage('CHILD-DIRECT-TEXT'),
+        childConfig: { filesystem: 'none' },
+      });
+      const events = await tuiTurn(s);
+
+      // No approval round: everything the child did travelled on the dispatch's own stream.
+      expect(s.asked).toEqual([]);
+      const texts = childEvents(events).filter(
+        (e) => e.event.type === 'text' && e.event.delta.includes('CHILD-DIRECT-TEXT')
+      );
+      expect(texts.length).toBeGreaterThan(0);
+      expect(new Set(texts.map((e) => e.parentId))).toEqual(new Set([parentCallId(events)]));
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a child agent’s own status lines go to the subagent channel as notices, never to the parent’s status callback or screen',
+    async () => {
+      const { displayInfo } = await import('@gaunt-sloth/core/utils/consoleUtils.js');
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'answer' }),
+        childStep: () => new AIMessage('ok'),
+        // The compact run header is one INFO status line the child emits from its own init.
+        childConfig: { filesystem: 'none', output: { header: 'compact' } },
+      });
+      const events = await tuiTurn(s);
+
+      const notices = childEvents(events).filter(
+        (e) =>
+          e.event.type === 'tool_output' && e.event.isNotice === true && e.event.id === undefined
+      );
+      expect(notices.length).toBeGreaterThan(0);
+      const lines = notices.map((e) => (e.event as { chunk: string }).chunk);
+      for (const line of lines) {
+        expect(s.status.mock.calls.map(([, m]) => String(m))).not.toContain(line);
+        expect(
+          (displayInfo as ReturnType<typeof vi.fn>).mock.calls.map(([m]) => String(m))
+        ).not.toContain(line);
+      }
+    },
+    HANG_GUARD_MS
+  );
+
+  it('a lifted request’s missing or non-object args become {}', async () => {
+    const { readActionRequests } = await import('#src/modules/a2a/subagentTool.js');
+    const requests = readActionRequests({
+      messageId: 'm',
+      contextId: '',
+      taskId: '',
+      role: 2,
+      parts: [
+        {
+          content: {
+            $case: 'data',
+            value: {
+              actionRequests: [
+                { name: 'missing' },
+                { name: 'null', args: null },
+                { name: 'array', args: ['a'] },
+                { name: 'string', args: 'x' },
+                { name: 'object', args: { path: 'a.txt' } },
+              ],
+            },
+          },
+          metadata: undefined,
+          filename: '',
+          mediaType: 'application/json',
+        },
+      ],
+      metadata: undefined,
+      extensions: [],
+      referenceTaskIds: [],
+    } as never);
+    expect(requests).toEqual([
+      { name: 'missing', args: {} },
+      { name: 'null', args: {} },
+      { name: 'array', args: {} },
+      { name: 'string', args: {} },
+      { name: 'object', args: { path: 'a.txt' } },
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { SUBAGENT_TOOL_NAME } from '@gaunt-sloth/core/config/shell-policy.js';
 import type { AgentStreamEvent, PendingToolInterrupt } from '@gaunt-sloth/core/core/types.js';
 import type { ConversationCompaction } from '@gaunt-sloth/core/core/compaction.js';
 import {
@@ -451,6 +452,12 @@ export function foldEvents(state: TurnViewModel, event: AgentStreamEvent): TurnV
         })),
       };
     }
+    case 'subagent_event':
+      // GS2-25 — a `gth_subagent` child's own activity. It belongs to the subagent tree
+      // (`foldSubagentEvents`), never to this turn: the parent's frame shows only its own
+      // `gth_subagent` row, and a child's tool call folded here would draw a row for a call the
+      // parent never made.
+      return state;
     case 'context_compacted':
       // [[EXT-167]] — appended where it arrived, so the boundary it marks is where the reader sees
       // it: the rows above ran before the fold, the answer below was made after it. Appended, never
@@ -480,45 +487,81 @@ export function foldEventSequence(
 }
 
 /* ------------------------------------------------------------------------- *
- * Subagent tree (the `task` tool)                                            *
+ * Subagent tree (the `gth_subagent` tool)                                    *
  * ------------------------------------------------------------------------- *
- * A subagent is spawned through a single tool named `task`, whose call
- * arguments carry `{ subagent_type, description }`. We fold those task tool-call
- * events (already present in the AgentStreamEvent stream) into a flat list of
- * subagent nodes for the debug panel. This is pure view-model work over events
- * the TUI already receives — no new event types, no streaming-core changes.
- *
- * No agent backend emits a `task` call in this release, so nothing reaches this
- * fold today; it is kept for the lean subagent primitive (GS2-25).            */
+ * A subagent is dispatched through the `gth_subagent` tool, whose call
+ * arguments carry `{ subagent, task, tools? }`. The parent's own tool-call
+ * events for it make one node each; the child's activity arrives as
+ * `subagent_event`s keyed by that call's id (the subagent channel, see
+ * core's `core/subagentEventChannel.ts`) and fills the node in: the child's
+ * tool calls, the tail of its text, and its latest notice.                  */
 
 /**
- * The tool name a subagent is dispatched by. Dormant like the fold below: the `task` tool went with
- * the deepagents runtime (EXT-114) and nothing emits one until GS2-25 lands the lean subagent
- * primitive. The guard in {@link foldSubagentEvents} still reads it on every event, so this is live
- * code awaiting a producer, not an unused constant.
+ * The tool name a subagent is dispatched by, imported from core rather than declared here. Core
+ * holds the one source of the name (see `SUBAGENT_TOOL_NAME` in core's `config/shell-policy.ts`),
+ * and the tool, its executor and this tree all key on it. A copy here is what would let the tree
+ * stop matching the tool it draws, silently: the panel would simply stay empty.
  */
-export const SUBAGENT_TOOL_NAME = 'task';
+export { SUBAGENT_TOOL_NAME };
 
-/** A single subagent invocation, derived from one `task` tool call. */
+/** How much of a child's text the node keeps for its tail, in characters, after treatment. */
+export const SUBAGENT_TEXT_TAIL_CHARS = 240;
+
+/**
+ * How much RAW child text the fold keeps to treat, in characters. Larger than the tail on purpose:
+ * redaction runs on this buffer and the tail is cut from the result, so a secret split across the
+ * buffer's leading edge is far from the part that is painted.
+ */
+const SUBAGENT_TEXT_BUFFER_CHARS = 4096;
+
+/** One tool call a subagent's child agent made, as its node lists it. */
+export interface SubagentActivity {
+  /** The child's tool-call id. */
+  id: string;
+  /** The tool name. Already redacted and neutralised (REL-22), safe to paint verbatim. */
+  name: string;
+  status: 'running' | 'done';
+  /** True when the child's call ended in a tool error. */
+  isError?: boolean;
+}
+
+/** A single subagent invocation, derived from one `gth_subagent` tool call. */
 export interface SubagentNode {
   /** The originating tool-call id (stable key). */
   id: string;
   /**
-   * `subagent_type` from the task args, or 'subagent' until parseable. Already redacted and
-   * neutralised (REL-22), safe to paint verbatim.
+   * `subagent` from the call's args (the subagent's name), or 'subagent' until parseable. Already
+   * redacted and neutralised (REL-22), safe to paint verbatim.
    */
   type: string;
   /**
-   * `description` from the task args (the prompt handed to the subagent). Already redacted and
-   * neutralised (REL-22), safe to paint verbatim.
+   * `task` from the call's args (the task handed to the subagent). Already redacted and neutralised
+   * (REL-22), safe to paint verbatim.
    */
   description: string;
+  /**
+   * `tools` from the call's args, the per-dispatch restriction, when given. Each name already
+   * redacted and neutralised (REL-22), safe to paint verbatim.
+   */
+  tools?: string[];
   status: 'running' | 'done';
   /**
    * The subagent's returned result text, once `tool_result` arrives. Already redacted and
    * neutralised with line breaks kept (REL-22), safe to paint verbatim line by line.
    */
   result?: string;
+  /** The child's own tool calls, in first-seen order. */
+  activity: SubagentActivity[];
+  /**
+   * The end of the child's text so far, at most {@link SUBAGENT_TEXT_TAIL_CHARS}. Already redacted
+   * and neutralised with line breaks kept (REL-22), safe to paint verbatim line by line.
+   */
+  tail?: string;
+  /**
+   * The child's latest notice: a status line, or a tool's announcement. Already redacted and
+   * neutralised (REL-22), safe to paint verbatim.
+   */
+  notice?: string;
 }
 
 /** The renderable subagent tree: subagents in first-spawned order. */
@@ -529,11 +572,17 @@ export interface SubagentTreeViewModel {
 export const initialSubagentTree = (): SubagentTreeViewModel => ({ nodes: [] });
 
 /**
- * Best-effort parse of the (possibly partial) streamed `task` args JSON into the
- * fields we care about. Mirrors the defensive posture elsewhere: a half-streamed
- * or malformed buffer never throws — we just keep whatever we already had.
+ * One child-written string made safe to paint on one line (REL-22): redacted on the raw string,
+ * then neutralised. The order is load-bearing; see {@link parseTaskArgs}.
+ */
+const treatLine = (value: string): string => neutralizeUntrustedText(redactForToolDisplay(value));
+
+/**
+ * Best-effort parse of the (possibly partial) streamed `gth_subagent` args JSON into the fields we
+ * care about. Mirrors the defensive posture elsewhere: a half-streamed or malformed buffer never
+ * throws — we just keep whatever we already had.
  *
- * **Both fields come back redacted and then neutralised (REL-22), and are safe to paint
+ * **Every field comes back redacted and then neutralised (REL-22), and is safe to paint
  * verbatim.** They are model-written strings, attacker-chosen under prompt injection, and the
  * debug panel's Subagents tab paints them as-is. Nothing upstream treats them: the agent stream
  * emits the call's args as plain JSON. Measured before this treatment, a description carrying a
@@ -545,31 +594,35 @@ export const initialSubagentTree = (): SubagentTreeViewModel => ({ nodes: [] });
  * escape, so a configured literal secret whose value carries one stops matching the moment it is
  * rewritten, and redacting second would leave that secret on screen.
  *
- * The treatment sits on this producer rather than in the panel so that the guard survives the
- * fold being rewired from `task` to `gth_subagent` (GS2-25), and a renderer rewritten around a
- * different layout inherits it.
+ * The treatment sits on this producer rather than in the panel so that a renderer rewritten around
+ * a different layout inherits it.
  *
  * **Structural judgement (REL-22), recorded for the next finder.** This is the third display path
  * that parses tool args into its own renderer instead of going through `buildToolBodyLines`
- * (the checklist, REL-18 and REL-19, then this one), and this panel has a second untreated
- * producer of its own, the result branch in {@link foldSubagentEvents}. It is still treated here as
- * a call site, not with a shared parse helper: the three parsers share no argument shape, and a
- * helper would only wrap the same two calls. A fourth instance is the evidence that would justify
- * the structural fix — a type that cannot be built from untreated text.
+ * (the checklist, REL-18 and REL-19, then this one), and this panel has further producers of its
+ * own, the result and child-activity branches in {@link foldSubagentEvents}. It is still treated
+ * here as a call site, not with a shared parse helper: the three parsers share no argument shape,
+ * and a helper would only wrap the same two calls. A fourth instance is the evidence that would
+ * justify the structural fix — a type that cannot be built from untreated text.
  */
-function parseTaskArgs(argsText: string): { type?: string; description?: string } {
+function parseTaskArgs(argsText: string): {
+  type?: string;
+  description?: string;
+  tools?: string[];
+} {
   if (!argsText.trim()) return {};
   try {
     const parsed = JSON.parse(argsText) as Record<string, unknown>;
-    const type = typeof parsed.subagent_type === 'string' ? parsed.subagent_type : undefined;
-    const description = typeof parsed.description === 'string' ? parsed.description : undefined;
+    const type = typeof parsed.subagent === 'string' ? parsed.subagent : undefined;
+    const description = typeof parsed.task === 'string' ? parsed.task : undefined;
+    const tools = Array.isArray(parsed.tools)
+      ? parsed.tools.filter((name): name is string => typeof name === 'string')
+      : undefined;
     // Redact first, neutralise second — never the reverse. See this function's docblock.
     return {
-      type: type === undefined ? undefined : neutralizeUntrustedText(redactForToolDisplay(type)),
-      description:
-        description === undefined
-          ? undefined
-          : neutralizeUntrustedText(redactForToolDisplay(description)),
+      type: type === undefined ? undefined : treatLine(type),
+      description: description === undefined ? undefined : treatLine(description),
+      tools: tools === undefined ? undefined : tools.map(treatLine),
     };
   } catch {
     return {};
@@ -577,14 +630,22 @@ function parseTaskArgs(argsText: string): { type?: string; description?: string 
 }
 
 /**
- * The subagent's returned text, made safe to paint (REL-22). Redacted on the raw string first, for
- * the reason {@link parseTaskArgs} gives, then neutralised with the multiline variant: the panel
- * splits the result on line breaks to indent each line, so line feeds and tabs are kept while every
- * other control character, a lone carriage return included, becomes a printable escape. With
- * `gth_subagent` this is the child agent's final answer, the most model-written string on the panel.
+ * Multiline child text made safe to paint (REL-22). Redacted on the raw string first, for the
+ * reason {@link parseTaskArgs} gives, then neutralised with the multiline variant: the panel splits
+ * it on line breaks to indent each line, so line feeds and tabs are kept while every other control
+ * character, a lone carriage return included, becomes a printable escape. Used for the child's final
+ * answer, the most model-written string on the panel, and for its text tail.
  */
 function treatSubagentResult(content: string): string {
   return neutralizeUntrustedMultilineText(redactForToolDisplay(content));
+}
+
+/**
+ * The painted tail of a child's text: the whole raw buffer treated first, then cut. Cutting first
+ * could split a secret and leave the half that no longer matches on screen.
+ */
+function subagentTextTail(raw: string): string {
+  return treatSubagentResult(raw).slice(-SUBAGENT_TEXT_TAIL_CHARS);
 }
 
 function upsertSubagent(
@@ -594,7 +655,13 @@ function upsertSubagent(
 ): SubagentNode[] {
   const idx = nodes.findIndex((n) => n.id === id);
   if (idx === -1) {
-    const created: SubagentNode = { id, type: 'subagent', description: '', status: 'running' };
+    const created: SubagentNode = {
+      id,
+      type: 'subagent',
+      description: '',
+      status: 'running',
+      activity: [],
+    };
     return [...nodes, patch(created)];
   }
   const next = nodes.slice();
@@ -602,18 +669,89 @@ function upsertSubagent(
   return next;
 }
 
+function upsertActivity(
+  activity: SubagentActivity[],
+  id: string,
+  patch: (a: SubagentActivity) => SubagentActivity
+): SubagentActivity[] {
+  const idx = activity.findIndex((a) => a.id === id);
+  if (idx === -1) {
+    return [...activity, patch({ id, name: '', status: 'running' })];
+  }
+  const next = activity.slice();
+  next[idx] = patch(next[idx]);
+  return next;
+}
+
+/** The args-buffer key holding a node's raw child text, kept apart from the tool-call ids. */
+const textBufferKey = (parentId: string): string => `\u0000subagent-text:${parentId}`;
+
 /**
- * Fold one {@link @gaunt-sloth/core!core/types.AgentStreamEvent | AgentStreamEvent} into the subagent tree. Only `task` tool calls
- * are tracked; every other event passes through untouched (so the same stream can
- * be folded into both the turn view-model and this tree independently). Because
- * `tool_args` for `task` are streamed as JSON deltas, we accumulate the raw text on
- * the node and re-parse on each delta so `type`/`description` fill in as soon as the
- * buffer is valid JSON — without ever dropping a stray/out-of-order event.
+ * Fold one child event into its node. Only the child's tool calls, its text, and its notices are
+ * kept; the rest of a child's stream (its reasoning, its tool args) is not painted. Every string
+ * kept is treated here (REL-22): a child's tool name is model-written too, since a model can emit a
+ * call under any name.
+ */
+function foldChildEvent(
+  node: SubagentNode,
+  event: AgentStreamEvent,
+  argsBuffers: Map<string, string>
+): SubagentNode {
+  switch (event.type) {
+    case 'tool_start':
+      return {
+        ...node,
+        activity: upsertActivity(node.activity, event.id, (a) => ({
+          ...a,
+          name: treatLine(event.name),
+        })),
+      };
+    case 'tool_end':
+      return {
+        ...node,
+        activity: upsertActivity(node.activity, event.id, (a) => ({ ...a, status: 'done' })),
+      };
+    case 'tool_result':
+      return {
+        ...node,
+        activity: upsertActivity(node.activity, event.id, (a) => ({
+          ...a,
+          name: a.name || treatLine(event.name ?? ''),
+          status: 'done',
+          isError: event.isError,
+        })),
+      };
+    case 'text': {
+      const key = textBufferKey(node.id);
+      const raw = ((argsBuffers.get(key) ?? '') + event.delta).slice(-SUBAGENT_TEXT_BUFFER_CHARS);
+      argsBuffers.set(key, raw);
+      return { ...node, tail: subagentTextTail(raw) };
+    }
+    case 'tool_output':
+      return event.isNotice ? { ...node, notice: treatLine(event.chunk) } : node;
+    default:
+      return node;
+  }
+}
+
+/**
+ * Fold one {@link @gaunt-sloth/core!core/types.AgentStreamEvent | AgentStreamEvent} into the subagent
+ * tree. Only `gth_subagent` tool calls and the `subagent_event`s keyed to them are tracked; every
+ * other event passes through untouched (so the same stream can be folded into both the turn
+ * view-model and this tree independently). Because `tool_args` for `gth_subagent` are streamed as
+ * JSON deltas, we accumulate the raw text on the node and re-parse on each delta so the fields fill
+ * in as soon as the buffer is valid JSON — without ever dropping a stray/out-of-order event.
+ *
+ * A child's events arrive while the parent's call runs, which is before the parent stream announces
+ * that call, so a `subagent_event` for an unseen `parentId` creates its node and starts tracking the
+ * id: the call's own events then fill it in when they come. A child's events are folded only into
+ * their node (`foldChildEvent`), never through the top-level cases, so a child call can never
+ * become a node of its own.
  */
 export function foldSubagentEvents(
   state: SubagentTreeViewModel,
   event: AgentStreamEvent,
-  /** Internal: per-id raw args buffers, kept out of the rendered model. */
+  /** Internal: per-id raw args (and child text) buffers, kept out of the rendered model. */
   argsBuffers: Map<string, string> = new Map()
 ): SubagentTreeViewModel {
   switch (event.type) {
@@ -625,15 +763,16 @@ export function foldSubagentEvents(
       };
     }
     case 'tool_args': {
-      if (!argsBuffers.has(event.id)) return state; // not a task call we are tracking
+      if (!argsBuffers.has(event.id)) return state; // not a gth_subagent call we are tracking
       const buf = (argsBuffers.get(event.id) ?? '') + event.delta;
       argsBuffers.set(event.id, buf);
-      const { type, description } = parseTaskArgs(buf);
+      const { type, description, tools } = parseTaskArgs(buf);
       return {
         nodes: upsertSubagent(state.nodes, event.id, (n) => ({
           ...n,
           type: type ?? n.type,
           description: description ?? n.description,
+          ...(tools ? { tools } : {}),
         })),
       };
     }
@@ -651,6 +790,14 @@ export function foldSubagentEvents(
           status: 'done',
           result: treatSubagentResult(event.content),
         })),
+      };
+    }
+    case 'subagent_event': {
+      argsBuffers.set(event.parentId, argsBuffers.get(event.parentId) ?? '');
+      return {
+        nodes: upsertSubagent(state.nodes, event.parentId, (n) =>
+          foldChildEvent(n, event.event, argsBuffers)
+        ),
       };
     }
     default:
@@ -675,8 +822,8 @@ export function foldSubagentTree(
  * ------------------------------------------------------------------------- *
  * The lean agent's planning tool takes `{ items: [{ content, status }] }`. When the TUI sees a
  * tool call for this name it renders the streamed args as a live checkbox panel instead of a
- * generic tool card. The name is kept as a local literal (like SUBAGENT_TOOL_NAME) so the TUI
- * stays decoupled from the agent package.                                                       */
+ * generic tool card. The name is kept as a local literal so the TUI stays decoupled from the
+ * agent package, which declares the tool.                                                       */
 
 /** The tool name the lean agent uses to record its checklist. Matches `gthChecklistTool.ts`. */
 export const CHECKLIST_TOOL_NAME = 'gth_checklist';

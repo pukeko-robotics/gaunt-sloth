@@ -17,6 +17,14 @@
  * lists, through the same prompt (which names the subagent). The answer comes back as the
  * interrupt's return value and is sent to the child as a follow-up on the same task.
  *
+ * ## How a child's activity reaches the TUI
+ *
+ * The executor publishes each event of the child's own stream as a WORKING status update. The tool
+ * reads them off the dispatch stream, and off a resubscription during a follow-up, and puts each on
+ * the subagent channel (`core/subagentEventChannel.ts`) keyed by the parent call id. Everything the
+ * child runs does so inside a subagent scope for that call, so the parent tools it shares and its
+ * status callback route there too, never into the parent's frame.
+ *
  * @experimental A2A support is experimental and may change.
  * @module
  */
@@ -31,10 +39,18 @@ import { z } from 'zod';
 import type { CommandLineConfigOverrides } from '@gaunt-sloth/core/config/types.js';
 import { MAX_INTERRUPT_DRAIN_ROUNDS } from '@gaunt-sloth/core/core/GthAgentRunner.js';
 import type { OfferedSubagent } from '@gaunt-sloth/core/core/subagentOffer.js';
-import type {
-  GthCommand,
-  StatusUpdateCallback,
-  ToolResolutionSession,
+import {
+  currentSubagentScope,
+  emitSubagentEvent,
+  runInSubagentScope,
+  SUBAGENT_STATUS_NOTICE_NAME,
+} from '@gaunt-sloth/core/core/subagentEventChannel.js';
+import {
+  StatusLevel,
+  type AgentStreamEvent,
+  type GthCommand,
+  type StatusUpdateCallback,
+  type ToolResolutionSession,
 } from '@gaunt-sloth/core/core/types.js';
 import {
   resolveSubagentAgentCard,
@@ -42,14 +58,15 @@ import {
   toSdkAgentCard,
 } from '#src/modules/a2a/agentCard.js';
 import { InProcessTransport } from '#src/modules/a2a/InProcessTransport.js';
+import { SUBAGENT_TOOL_NAME } from '@gaunt-sloth/core/config/shell-policy.js';
 import {
   GthSubagentExecutor,
   SUBAGENT_DISPATCH_DATA_KEY,
-  SUBAGENT_TOOL_NAME,
+  SUBAGENT_EVENT_METADATA_KEY,
 } from '#src/modules/a2a/subagentExecutor.js';
 
 /** One pending child call, as the child's `INPUT_REQUIRED` carries it. */
-interface ActionRequest {
+export interface ActionRequest {
   name: string;
   args: Record<string, unknown>;
 }
@@ -91,7 +108,10 @@ export interface GthSubagentToolOptions {
   overrides: CommandLineConfigOverrides;
   /** The parent agent's bound tools, MCP bindings and checkpointer. */
   session: ToolResolutionSession;
-  /** Where the child's status lines go. Never the parent's display; the default drops them. */
+  /**
+   * Where the child's status lines go. Never the parent's display; the default puts them on the
+   * subagent channel for the parent call.
+   */
   statusSink?: StatusUpdateCallback;
 }
 
@@ -110,14 +130,54 @@ function messageText(message: Message | undefined): string {
     .join('');
 }
 
-/** The `actionRequests` a child's `INPUT_REQUIRED` status message carries, or `undefined`. */
-function readActionRequests(message: Message | undefined): ActionRequest[] | undefined {
+/** Whether `value` is a plain object, not an array and not `null`. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The `actionRequests` a child's `INPUT_REQUIRED` status message carries, or `undefined`. A
+ * request's missing or non-object `args` becomes `{}`, the shape every reader of a lifted request
+ * (the decision, the prompt, the approval record) expects of `PendingToolInterrupt.args`.
+ */
+export function readActionRequests(message: Message | undefined): ActionRequest[] | undefined {
   for (const part of message?.parts ?? []) {
     if (part.content?.$case !== 'data') continue;
     const value = part.content.value as { actionRequests?: unknown } | undefined;
-    if (Array.isArray(value?.actionRequests)) return value.actionRequests as ActionRequest[];
+    if (Array.isArray(value?.actionRequests)) {
+      return (value.actionRequests as { name: string; args?: unknown }[]).map((request) => ({
+        ...request,
+        args: isPlainObject(request?.args) ? request.args : {},
+      }));
+    }
   }
   return undefined;
+}
+
+/** The child event a forwarded WORKING update carries in its metadata, or `undefined`. */
+function forwardedEvent(metadata: unknown): AgentStreamEvent | undefined {
+  if (!isPlainObject(metadata)) return undefined;
+  const event = metadata[SUBAGENT_EVENT_METADATA_KEY];
+  return isPlainObject(event) && typeof event.type === 'string'
+    ? (event as AgentStreamEvent)
+    : undefined;
+}
+
+/**
+ * The default for a child agent's status callback: route the notice into the subagent channel for
+ * the parent call the child runs under, never onto the parent's display. Streamed text arrives as
+ * events already, and debug lines are not for this surface, so those two levels are dropped.
+ */
+function subagentStatusToChannel(level: StatusLevel, message: string): void {
+  if (level === StatusLevel.STREAM || level === StatusLevel.DEBUG) return;
+  const scope = currentSubagentScope();
+  if (!scope) return;
+  emitSubagentEvent(scope.parentId, {
+    type: 'tool_output',
+    name: SUBAGENT_STATUS_NOTICE_NAME,
+    chunk: message,
+    isNotice: true,
+  });
 }
 
 const textPart = (value: string): Part => ({
@@ -247,7 +307,7 @@ export class GthSubagentToolSession {
         boundTools: () => options.session.boundTools(),
         mcpToolBindings: () => options.session.mcpToolBindings(),
       },
-      statusSink: options.statusSink,
+      statusSink: options.statusSink ?? subagentStatusToChannel,
       // The dispatch runs on the resolution the offer was decided on, so what the model was
       // offered is what runs.
       resolveProfile: async (profile) => {
@@ -432,23 +492,28 @@ export class GthSubagentToolSession {
     try {
       if (signal?.aborted) throw signal.reason;
       const request = { tenant: '', message, configuration: undefined, metadata: undefined };
-      await outsideParentGraph(async () => {
-        if (entry.taskId) {
-          // A follow-up goes unary. The SDK's streaming path requires every stream to open with a
-          // Task event, and the executor publishes one only for a new task; the id is known here.
-          await this.transport.sendMessage(request, { signal });
-          return;
-        }
-        // The dispatch streams, so the task id is recorded as soon as the task exists and a stop
-        // that arrives while the child is still running can cancel it by id.
-        for await (const event of this.transport.sendMessageStream(request, { signal })) {
-          const payload = event.payload;
-          if (payload?.$case === 'task') {
-            entry.taskId = payload.value.id;
-            entry.contextId = payload.value.contextId;
+      // Everything the child does during this call runs in the subagent scope for this parent
+      // call, so the shared tools and the status callback route to the subagent channel. See
+      // `core/subagentEventChannel.ts`; the scope survives the LangChain context clearing below.
+      await runInSubagentScope(entry.callId, () =>
+        outsideParentGraph(async () => {
+          if (entry.taskId) {
+            await this.followUp(entry, request, signal);
+            return;
           }
-        }
-      });
+          // The dispatch streams, so the task id is recorded as soon as the task exists and a stop
+          // that arrives while the child is still running can cancel it by id.
+          for await (const event of this.transport.sendMessageStream(request, { signal })) {
+            const payload = event.payload;
+            if (payload?.$case === 'task') {
+              entry.taskId = payload.value.id;
+              entry.contextId = payload.value.contextId;
+            } else if (payload?.$case === 'statusUpdate') {
+              this.forward(entry, payload.value.metadata);
+            }
+          }
+        })
+      );
       if (!entry.taskId) throw new Error('The subagent task was never created.');
       this.record(entry, await this.transport.getTask({ tenant: '', id: entry.taskId }));
     } catch (error) {
@@ -463,6 +528,58 @@ export class GthSubagentToolSession {
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
+  }
+
+  /**
+   * Send a follow-up, forwarding the child's events while it resumes.
+   *
+   * The follow-up itself goes unary: the SDK's streaming path requires every stream to open with a
+   * Task event, and the executor publishes one only for a new task. A unary call returns only the
+   * final task, so the child's events are read from a resubscription to the parked task, opened
+   * before the follow-up is sent. The handler attaches its queue to the task's event bus before it
+   * yields the task snapshot, so once that first event has arrived no later event can be missed
+   * (measured, handoff probe `gs2-25-p2c-probe-als-resubscribe.mjs`). The SDK's queue stops at
+   * INPUT_REQUIRED and at a terminal state, which is where the follow-up's own run ends, so the
+   * resubscription ends with it.
+   */
+  private async followUp(
+    entry: DispatchEntry,
+    request: Parameters<InProcessTransport['sendMessage']>[0],
+    signal: AbortSignal | undefined
+  ): Promise<void> {
+    const updates = this.transport
+      .resubscribeTask({ tenant: '', id: entry.taskId! }, { signal })
+      [Symbol.asyncIterator]();
+    let attached = false;
+    try {
+      attached = !(await updates.next()).done;
+    } catch {
+      // No live bus to attach to. The follow-up still runs; only its events go unseen.
+    }
+    const pump = attached
+      ? (async () => {
+          for (;;) {
+            const next = await updates.next();
+            if (next.done) return;
+            const payload = next.value.payload;
+            if (payload?.$case === 'statusUpdate') this.forward(entry, payload.value.metadata);
+          }
+        })().catch(() => undefined)
+      : Promise.resolve();
+    try {
+      await this.transport.sendMessage(request, { signal });
+    } catch (error) {
+      // The run may never have started, and then nothing would end the resubscription.
+      void updates.return?.(undefined).catch(() => undefined);
+      throw error;
+    }
+    await pump;
+  }
+
+  /** Put the child event a WORKING update carries onto the subagent channel for this call. */
+  private forward(entry: DispatchEntry, metadata: unknown): void {
+    const event = forwardedEvent(metadata);
+    if (event) emitSubagentEvent(entry.callId, event);
   }
 
   private record(entry: DispatchEntry, task: Task): void {

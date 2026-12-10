@@ -177,6 +177,11 @@ export const GH_READ_FILE_DIFF_TOOL_NAME = 'gth_gh_read_file_diff';
  * GS2-25 — the tool that dispatches a declared `subagents` entry. Built by the agent package's
  * resolvers, which know the parent session it serves, and named here so the built-in loader can
  * skip it and the runner can tell whether a session bound it.
+ *
+ * **This is the one source of the name.** The agent package's executor and tool, and the TUI's
+ * subagent tree in the app, all import it from here, because each of them keys on the same tool and
+ * core is the one package all three depend on. A second copy anywhere is what would let the tree
+ * stop matching the tool it draws without anything going red.
  */
 export const SUBAGENT_TOOL_NAME = 'gth_subagent';
 

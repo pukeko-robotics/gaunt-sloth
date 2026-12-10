@@ -185,6 +185,10 @@ export class AcpV1UpdateMapper extends AcpToolCallTracker {
           },
         ];
       }
+      case 'subagent_event':
+        // GS2-25 — a subagent's own activity. Only the parent's `gth_subagent` call and its final
+        // answer belong in the client's conversation; the child's calls are not this session's.
+        return [];
     }
   }
 }

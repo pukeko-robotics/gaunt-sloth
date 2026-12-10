@@ -245,8 +245,8 @@ export function App(props: TuiAppProps): React.ReactElement {
   // (not even zeroed on `/clear`): the registry is the only authority, and a command `/clear` has
   // killed is still running until its process closes.
   const [backgroundCount, setBackgroundCount] = useState(0);
-  // Subagent tree, folded from `task` tool calls on the live event stream. No backend dispatches
-  // subagents in this release, so nothing fills it today; kept for GS2-25's lean primitive.
+  // Subagent tree, folded from `gth_subagent` tool calls and the `subagent_event`s that carry each
+  // child's activity on the live event stream.
   const [subagents, setSubagents] = useState<SubagentTreeViewModel>(initialSubagentTree);
   // Docked debug panel state (toggled by /debug).
   const [debugVisible, setDebugVisible] = useState(false);
@@ -612,7 +612,8 @@ export function App(props: TuiAppProps): React.ReactElement {
       turnErroredRef.current = false;
       setWaitActivity(undefined);
       setLiveTurn(initialTurnViewModel());
-      // Fresh args-buffer map per turn so partial `task` JSON from a prior turn never bleeds in.
+      // Fresh args-buffer map per turn so partial `gth_subagent` JSON from a prior turn never bleeds
+      // in.
       subagentBuffersRef.current = new Map();
       try {
         const events = harness ? harness.run(ac.signal) : agent.runTurn(userInput, ac.signal);
@@ -626,7 +627,7 @@ export function App(props: TuiAppProps): React.ReactElement {
           // writes the outcome onto its tool call from a keystroke, and a local carried across the
           // loop would overwrite it on the very next event the resumed run produces.
           setLiveTurn(foldEvents(liveVmRef.current ?? initialTurnViewModel(), event));
-          // Fold subagent (`task`) tool calls into the tree for the debug panel.
+          // Fold `gth_subagent` calls and their children's events into the debug panel's tree.
           setSubagents((tree) => foldSubagentEvents(tree, event, subagentBuffersRef.current));
         }
       } catch (err) {

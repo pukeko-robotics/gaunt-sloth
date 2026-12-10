@@ -663,10 +663,10 @@ describe('tui <App>', () => {
     unmount();
   });
 
-  it('renders the subagent tree in the panel from `task` tool-call events', async () => {
+  it('renders the subagent tree in the panel from `gth_subagent` tool-call events', async () => {
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"researcher","description":"dig"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"researcher","task":"dig"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: 'done digging' },
       { type: 'text', delta: 'ok' },
@@ -695,8 +695,8 @@ describe('tui <App>', () => {
     // A subagent whose multi-line result overflows the 8-row viewport, so scrolling moves it.
     const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -748,8 +748,8 @@ describe('tui <App>', () => {
     // every keyboard, unlike dedicated PgUp/PgDn on Mac/compact keyboards.
     const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -798,8 +798,8 @@ describe('tui <App>', () => {
     // offset to its real max, so a single PgUp/↑ visibly scrolls back from the end.
     const longResult = Array.from({ length: 40 }, (_, i) => `row-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -871,9 +871,7 @@ describe('tui <App>', () => {
 
     stdin.write(TAB); // focus (starts on the subagents section)
     await vi.waitFor(() => expect(lastFrame()).toContain('Tab: section'));
-    await vi.waitFor(() =>
-      expect(lastFrame()).toContain('(subagent dispatch is not available in this release)')
-    );
+    await vi.waitFor(() => expect(lastFrame()).toContain('(no subagent has run in this session'));
 
     // Shift+Tab from the first section (subagents) wraps backward to the last (auto).
     stdin.write(SHIFT_TAB);
@@ -903,8 +901,8 @@ describe('tui <App>', () => {
     // A subagent result long enough to overflow the default 8-row viewport but fit a maximised one.
     const longResult = Array.from({ length: 20 }, (_, i) => `row-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -2082,8 +2080,8 @@ describe('tui <App>', () => {
     const longResultAgent = () => {
       const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
       return scriptedAgent([
-        { type: 'tool_start', id: 's1', name: 'task' },
-        { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+        { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+        { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
         { type: 'tool_end', id: 's1' },
         { type: 'tool_result', id: 's1', content: longResult },
         { type: 'text', delta: 'ok' },
@@ -2147,8 +2145,8 @@ describe('tui <App>', () => {
         '\n'
       );
       const agent = scriptedAgent([
-        { type: 'tool_start', id: 's1', name: 'task' },
-        { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+        { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+        { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
         { type: 'tool_end', id: 's1' },
         { type: 'tool_result', id: 's1', content: body },
         { type: 'text', delta: 'ok' },
@@ -2587,8 +2585,8 @@ describe('tui <App> — the slash menu over an unfinished message (TUI-C51)', ()
     // control-byte half is the next case.
     const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -2627,8 +2625,8 @@ describe('tui <App> — the slash menu over an unfinished message (TUI-C51)', ()
     // query still MATCHES, which `3\x1f0` could not.
     const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },
@@ -2663,8 +2661,8 @@ describe('tui <App> — the slash menu over an unfinished message (TUI-C51)', ()
     // dropping the event over that character loses the search with nothing on screen to say so.
     const longResult = Array.from({ length: 40 }, (_, i) => `line-${i}`).join('\n');
     const agent = scriptedAgent([
-      { type: 'tool_start', id: 's1', name: 'task' },
-      { type: 'tool_args', id: 's1', delta: '{"subagent_type":"worker","description":"big"}' },
+      { type: 'tool_start', id: 's1', name: 'gth_subagent' },
+      { type: 'tool_args', id: 's1', delta: '{"subagent":"worker","task":"big"}' },
       { type: 'tool_end', id: 's1' },
       { type: 'tool_result', id: 's1', content: longResult },
       { type: 'text', delta: 'ok' },

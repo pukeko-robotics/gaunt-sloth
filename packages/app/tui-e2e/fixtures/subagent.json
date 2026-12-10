@@ -1,0 +1,78 @@
+{
+  "defaultDelayMs": 6,
+  "turns": [
+    {
+      "events": [
+        {
+          "type": "subagent_event",
+          "parentId": "s1",
+          "event": {
+            "type": "tool_start",
+            "id": "c1",
+            "name": "child_reads_notes"
+          }
+        },
+        {
+          "type": "subagent_event",
+          "parentId": "s1",
+          "event": {
+            "type": "tool_output",
+            "id": "c1",
+            "name": "child_reads_notes",
+            "chunk": "CHILD-LIVE-OUTPUT\n"
+          }
+        },
+        {
+          "type": "subagent_event",
+          "parentId": "s1",
+          "event": {
+            "type": "tool_result",
+            "id": "c1",
+            "content": "notes body"
+          }
+        },
+        {
+          "type": "subagent_event",
+          "parentId": "s1",
+          "event": {
+            "type": "tool_output",
+            "name": "status",
+            "chunk": "CHILD-NOTICE-LINE",
+            "isNotice": true
+          }
+        },
+        {
+          "type": "subagent_event",
+          "parentId": "s1",
+          "event": {
+            "type": "text",
+            "delta": "CHILD-WORKING-TEXT"
+          }
+        },
+        {
+          "type": "tool_start",
+          "id": "s1",
+          "name": "gth_subagent"
+        },
+        {
+          "type": "tool_args",
+          "id": "s1",
+          "delta": "{\"subagent\":\"reviewer\",\"task\":\"check the notes\"}"
+        },
+        {
+          "type": "tool_end",
+          "id": "s1"
+        },
+        {
+          "type": "tool_result",
+          "id": "s1",
+          "content": "CHILD-FINAL-ANSWER"
+        },
+        {
+          "type": "text",
+          "delta": "parent done"
+        }
+      ]
+    }
+  ]
+}

@@ -406,6 +406,30 @@ export type AgentStreamEvent =
        * renderer serves the deliberate and the involuntary compaction alike.
        */
       compaction: ConversationCompaction;
+    }
+  | {
+      /**
+       * GS2-25 — **one event from a `gth_subagent` child's own run**, wrapped so it can never be
+       * read as the parent's.
+       *
+       * A child agent produces the same typed events a parent does: its text, its tool calls, its
+       * tools' live output. They reach a renderer through the subagent channel
+       * (`core/subagentEventChannel.js`), merged into the event stream beside the tool-output
+       * channel, and never through `processEventStream`. A renderer folds them into its subagent
+       * view keyed by `parentId`; a consumer that shows only the parent's turn ignores the
+       * variant entirely. Unwrapped, a child's `tool_start` or `tool_output` would draw rows in the
+       * parent's turn for calls the parent never made.
+       *
+       * Informational and additive: a consumer that ignores it renders a correct parent turn.
+       */
+      type: 'subagent_event';
+      /** The parent's `gth_subagent` tool-call id the child runs under. */
+      parentId: string;
+      /**
+       * The child's event, as its own stream produced it. A child status notice arrives as a
+       * `tool_output` with `isNotice` set and no `id`.
+       */
+      event: AgentStreamEvent;
     };
 
 /**

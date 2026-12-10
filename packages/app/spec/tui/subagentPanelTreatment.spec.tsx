@@ -50,7 +50,7 @@ const CONFIG_WITH_INLINE_SECRET = { llm: { apiKey: CONFIGURED_SECRET } };
 function fold(type: string, description: string, result?: string): SubagentTreeViewModel {
   return foldSubagentTree([
     { type: 'tool_start', id: 's1', name: SUBAGENT_TOOL_NAME },
-    { type: 'tool_args', id: 's1', delta: JSON.stringify({ subagent_type: type, description }) },
+    { type: 'tool_args', id: 's1', delta: JSON.stringify({ subagent: type, task: description }) },
     { type: 'tool_end', id: 's1' },
     ...(result === undefined ? [] : [{ type: 'tool_result' as const, id: 's1', content: result }]),
   ]);
@@ -150,6 +150,65 @@ describe('REL-22 — the Subagents debug tab paints treated text only', () => {
     expect(frame).toContain('found <redacted> there');
     expect(frame).not.toContain('literal-secret');
     expect(frame).not.toContain('\\x07');
+  });
+
+  it('the tree keys on the gth_subagent tool', () => {
+    // Pins the name every cell above folds under, so they cannot pass against a stale constant.
+    expect(SUBAGENT_TOOL_NAME).toBe('gth_subagent');
+  });
+
+  it('redacts and neutralises every child string the node paints: tool names, notice, text tail and the tools restriction', () => {
+    const tree = foldSubagentTree([
+      { type: 'tool_start', id: 's1', name: SUBAGENT_TOOL_NAME },
+      {
+        type: 'tool_args',
+        id: 's1',
+        delta: JSON.stringify({
+          subagent: 'worker',
+          task: 'go',
+          tools: [`read_file`, `t${ESC}[31m ${PROVIDER_SHAPED}`],
+        }),
+      },
+      {
+        type: 'subagent_event',
+        parentId: 's1',
+        event: { type: 'tool_start', id: 'c1', name: `tool${ESC}[31m ${PROVIDER_SHAPED}` },
+      },
+      {
+        type: 'subagent_event',
+        parentId: 's1',
+        event: {
+          type: 'tool_output',
+          name: 'status',
+          chunk: `note${ESC}[31m ${PROVIDER_SHAPED}`,
+          isNotice: true,
+        },
+      },
+      // The key is split across two text deltas, so only treating the accumulated text catches it.
+      {
+        type: 'subagent_event',
+        parentId: 's1',
+        event: { type: 'text', delta: `said ${PROVIDER_SHAPED.slice(0, 12)}` },
+      },
+      {
+        type: 'subagent_event',
+        parentId: 's1',
+        event: { type: 'text', delta: `${PROVIDER_SHAPED.slice(12)} and${ESC}[31mred` },
+      },
+    ]);
+    const [node] = tree.nodes;
+    expect(node.tools).toEqual(['read_file', 't\\x1b[31m <redacted>']);
+    expect(node.activity.map((a) => a.name)).toEqual(['tool\\x1b[31m <redacted>']);
+    expect(node.notice).toBe('note\\x1b[31m <redacted>');
+    expect(node.tail).toBe('said <redacted> and\\x1b[31mred');
+
+    const frame = paint(tree);
+    expect(frame).toContain('tools: read_file, t\\x1b[31m <redacted>');
+    expect(frame).toContain('⋯ tool\\x1b[31m <redacted>');
+    expect(frame).toContain('· note\\x1b[31m <redacted>');
+    expect(frame).toContain('│ said <redacted> and\\x1b[31mred');
+    expect(frame).not.toContain('EXAMPLEONLY');
+    expect(frame).not.toContain(`${ESC}[31m`);
   });
 
   it('keeps the result line breaks, so the panel still indents each line', () => {

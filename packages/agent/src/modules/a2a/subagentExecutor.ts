@@ -62,6 +62,7 @@ import type { StructuredToolInterface } from '@langchain/core/tools';
 import { MemorySaver } from '@langchain/langgraph';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
 import type { CommandLineConfigOverrides } from '@gaunt-sloth/core/config/types.js';
+import { SUBAGENT_TOOL_NAME } from '@gaunt-sloth/core/config/shell-policy.js';
 import {
   resolveSubagentProfileConfig,
   type SubagentProfileConfig,
@@ -71,6 +72,7 @@ import { GthLangChainAgent } from '@gaunt-sloth/core/core/GthLangChainAgent.js';
 import { addToolDisplaySecretConfig } from '@gaunt-sloth/core/core/toolDisplay.js';
 import type {
   AgentResolvers,
+  AgentStreamEvent,
   GthCommand,
   StatusUpdateCallback,
 } from '@gaunt-sloth/core/core/types.js';
@@ -80,8 +82,18 @@ import { getDefaultTools } from '#src/builtInToolsConfig.js';
 import { isAvailableAsSubagent } from '#src/modules/a2a/agentCard.js';
 import { createResolvers } from '#src/resolvers.js';
 
-/** The parent's dispatch tool. A child never binds it: that is the nesting cap. */
-export const SUBAGENT_TOOL_NAME = 'gth_subagent';
+/**
+ * The parent's dispatch tool. A child never binds it: that is the nesting cap. Re-exported from
+ * core, which holds the one source of the name (see core's `config/shell-policy.ts`).
+ */
+export { SUBAGENT_TOOL_NAME };
+
+/**
+ * The status-update metadata key a forwarded child event travels under. The executor publishes
+ * each event of the child's own stream as a WORKING status update carrying the event here, and the
+ * `gth_subagent` tool puts it on the subagent channel for the parent call.
+ */
+export const SUBAGENT_EVENT_METADATA_KEY = 'gthSubagentEvent';
 
 /** The data-part key a dispatch message carries its {@link SubagentDispatchRequest} under. */
 export const SUBAGENT_DISPATCH_DATA_KEY = 'gthSubagentDispatch';
@@ -305,15 +317,19 @@ export class GthSubagentExecutor implements AgentExecutor {
 
   execute = async (ctx: RequestContext, bus: ExecutionEventBus): Promise<void> => {
     const { taskId, contextId } = ctx;
-    const status = (state: TaskState, message?: Message) =>
+    const status = (state: TaskState, message?: Message, metadata?: Record<string, unknown>) =>
       bus.publish(
         AgentEvent.statusUpdate({
           taskId,
           contextId,
           status: { state, message, timestamp: new Date().toISOString() },
-          metadata: undefined,
+          metadata,
         })
       );
+    // Each event of the child's own stream goes out as a WORKING update carrying the event in its
+    // metadata, never in the status message, which the SDK would append to the task's history.
+    const forward = (event: AgentStreamEvent) =>
+      status(TaskState.TASK_STATE_WORKING, undefined, { [SUBAGENT_EVENT_METADATA_KEY]: event });
     const agentMessage = (parts: Part[]): Message => ({
       messageId: `${taskId}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       contextId,
@@ -348,9 +364,7 @@ export class GthSubagentExecutor implements AgentExecutor {
           run.runConfig,
           run.controller.signal
         );
-        for await (const _event of stream) {
-          // T5 forwards these as subagent events; until then the child's stream is drained only.
-        }
+        for await (const event of stream) forward(event);
       } else {
         // A follow-up resumes a parked child. With no live run there is nothing to resume, and a
         // fresh run here would dispatch the task a second time.
@@ -366,9 +380,7 @@ export class GthSubagentExecutor implements AgentExecutor {
           undefined,
           run.controller.signal
         );
-        for await (const _event of stream) {
-          // See above.
-        }
+        for await (const event of stream) forward(event);
       }
 
       // `streamWithEvents` swallows `AbortError` and returns normally, so the signal is the only

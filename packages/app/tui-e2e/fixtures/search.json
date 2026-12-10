@@ -6,12 +6,12 @@
         {
           "type": "tool_start",
           "id": "s1",
-          "name": "task"
+          "name": "gth_subagent"
         },
         {
           "type": "tool_args",
           "id": "s1",
-          "delta": "{\"subagent_type\":\"worker\",\"description\":\"big\"}"
+          "delta": "{\"subagent\":\"worker\",\"task\":\"big\"}"
         },
         {
           "type": "tool_end",

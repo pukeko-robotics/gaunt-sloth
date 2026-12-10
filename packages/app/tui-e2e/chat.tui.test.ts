@@ -1457,3 +1457,50 @@ test.describe('gth chat TUI — /debug-dump survives the exit (TUI-C56)', () => 
     ).not.toBeVisible();
   });
 });
+
+/**
+ * GS2-25 — a `gth_subagent` dispatch, replayed with its child's activity as `subagent_event`s the
+ * way the subagent channel delivers them: before the parent's own call is announced. The child's
+ * tool call, its live output, its notice and its text must stay out of the parent's turn, and the
+ * Subagents tab must show the dispatch together with what the child did.
+ */
+test.describe('gth chat TUI — subagent activity goes to the Subagents tab (subagent fixture, GS2-25)', () => {
+  test.use({
+    program: { file: 'node', args: [cli, 'chat', '--tui'] },
+    env: envFor('subagent.json'),
+    columns: 100,
+    rows: 30,
+  });
+
+  test('the parent turn shows only its own call, and the tab shows the child’s calls, notice and answer', async ({
+    terminal,
+  }) => {
+    await expect(terminal.getByText('ready to chat')).toBeVisible();
+    terminal.write('go');
+    await expect(terminal.getByText('> go')).toBeVisible();
+    terminal.submit();
+    await expect(terminal.getByText('chat  ·  turns: 1  ·  ready')).toBeVisible();
+
+    // The parent's turn: its own text is drawn, and nothing the child did is.
+    await expect(terminal.getByText('parent done')).toBeVisible();
+    await expect(terminal.getByText('child_reads_notes')).not.toBeVisible();
+    await expect(terminal.getByText('CHILD-LIVE-OUTPUT')).not.toBeVisible();
+    await expect(terminal.getByText('CHILD-NOTICE-LINE')).not.toBeVisible();
+    await expect(terminal.getByText('CHILD-WORKING-TEXT')).not.toBeVisible();
+
+    // The panel opens on the Subagents tab.
+    terminal.write('/debug');
+    await expect(terminal.getByText('> /debug')).toBeVisible();
+    terminal.submit();
+    await expect(terminal.getByText('Subagents')).toBeVisible();
+
+    await expect(terminal.getByText('✓ reviewer')).toBeVisible();
+    await expect(terminal.getByText('↳ check the notes')).toBeVisible();
+    await expect(terminal.getByText('✓ child_reads_notes')).toBeVisible();
+    await expect(terminal.getByText('· CHILD-NOTICE-LINE')).toBeVisible();
+    // The panel's own row for the answer, under its border: the parent's tool row previews the
+    // same text in the turn above.
+    await expect(terminal.getByText('│      CHILD-FINAL-ANSWER')).toBeVisible();
+    await expect(terminal.getByText('no subagent has run')).not.toBeVisible();
+  });
+});
