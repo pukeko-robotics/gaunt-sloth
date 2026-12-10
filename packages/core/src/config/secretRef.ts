@@ -111,30 +111,6 @@ export function describeSecretReference(value: unknown): string {
   return 'an unrecognised value';
 }
 
-const IS_WINDOWS = process.platform === 'win32';
-
-/**
- * Kill a timed-out command and, on POSIX, everything it started. The command is spawned detached,
- * which makes it the leader of a new process group, so signalling the negative pid reaches a
- * grandchild that would otherwise outlive the deadline. If the group is already gone, or on
- * Windows (no process groups; `kill` terminates the direct child only), the child is killed alone.
- *
- * Trade-off of `detached` on POSIX: it also calls `setsid`, so the command has no controlling
- * terminal. A helper that prompts through `/dev/tty` cannot; one that opens a named tty (pinentry
- * via `GPG_TTY`) or prompts through a desktop agent (libsecret, macOS Keychain) is unaffected.
- */
-function killCommandTree(child: ChildProcess): void {
-  if (!IS_WINDOWS && child.pid !== undefined) {
-    try {
-      process.kill(-child.pid, 'SIGKILL');
-      return;
-    } catch {
-      // The group is gone or was never formed; fall through to the direct child.
-    }
-  }
-  child.kill('SIGKILL');
-}
-
 function runSecretCommand(
   argv: readonly string[],
   timeoutMs: number,
@@ -152,20 +128,18 @@ function runSecretCommand(
     };
     let child: ChildProcess;
     try {
-      // `spawn`, not `execFile`: execFile forwards only some spawn options and drops `detached`,
-      // and its own `timeout` only sends a signal and then waits for the child to exit and its
-      // stdio to close, so a command ignoring SIGTERM, or a grandchild holding stdout, ran past it.
-      // The deadline below settles the promise ITSELF at `timeoutMs` and then kills the command.
+      // `spawn`, not `execFile`: execFile's own `timeout` only sends a signal and then waits for
+      // the child to exit and its stdio to close, so a command ignoring SIGTERM, or a grandchild
+      // holding stdout, ran past it. The deadline below settles the promise ITSELF at `timeoutMs`
+      // and then stops the command.
       //
       // stdin and stderr are 'ignore': nothing is written to the command (a command that reads
       // stdin sees end-of-file at once), and stderr is never read, so it can carry nothing out.
-      // POSIX: `detached` gives the command its own process group (see killCommandTree). Not on
-      // Windows, where `detached` would open a new console instead.
+      // The command stays in gth's own session and process group; see `stop` below for why.
       child = spawn(argv[0], argv.slice(1), {
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'ignore'],
-        detached: !IS_WINDOWS,
       });
     } catch (error) {
       // A synchronous spawn failure (for example an argv[0] containing a NUL byte). Its message
@@ -175,12 +149,23 @@ function runSecretCommand(
       return;
     }
 
-    // Release OUR end of the pipe before killing. A grandchild that inherited it (a wrapper
-    // script's `secret-tool` blocked on an unlock prompt, say) would otherwise keep the handle
-    // referenced and stop this process from exiting after the refusal.
+    /**
+     * Stop the command at the deadline (or on oversized output).
+     *
+     * First release OUR end of the stdout pipe. A grandchild that inherited it (a wrapper
+     * script's `pass` or `secret-tool` blocked on an unlock prompt, say) would otherwise keep the
+     * handle referenced and stop this process from exiting after the refusal. That release is
+     * what bounds gth itself. Then SIGKILL the direct child, on every platform.
+     *
+     * REJECTED: spawning the command `detached` and killing its whole process group, which would
+     * also reap such a grandchild on POSIX. `detached` calls `setsid`, so the command loses the
+     * controlling terminal: a pinentry-curses prompt (`pass` with gpg) cannot draw, and Ctrl-C at
+     * the terminal no longer reaches a running secret command. A grandchild outliving the deadline
+     * is the lesser harm, because gth exits either way once the pipe is released.
+     */
     const stop = (): void => {
       child.stdout?.destroy();
-      killCommandTree(child);
+      child.kill('SIGKILL');
     };
 
     const chunks: Buffer[] = [];

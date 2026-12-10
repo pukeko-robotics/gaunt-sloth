@@ -191,66 +191,53 @@ describe('GS2-125 — resolveSecretValue', () => {
       }
     });
 
-    // Two grandchildren: one that stays in the command's process group (killed with it on POSIX),
-    // and one that leaves it (`detached`, so `setsid`), which no group kill reaches. The second is
-    // what proves OUR end of the pipe is released at the deadline, on every platform.
-    it.each([
-      ['stays in the process group', false],
-      ['leaves the process group', true],
-    ])(
-      'a grandchild that %s and holds stdout neither delays the refusal nor keeps the process alive',
-      async (_case, escapesGroup) => {
-        const { resolveSecretValue } = await import('#src/config/secretRef.js');
-        const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
-        const pidFile = join(dir, 'grandchild-pid');
-        let grandchildPid: number | undefined;
-        const leavesGroup = escapesGroup && process.platform !== 'win32';
-        try {
-          // The child starts a grandchild that INHERITS its stdout, records the grandchild's pid,
-          // and both sleep 30 s: a wrapper script whose inner tool is stuck on a prompt.
-          const grandchild = 'setTimeout(()=>{},30000)';
-          const script =
-            `const g=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(grandchild)}],` +
-            `{stdio:["ignore","inherit","inherit"],detached:${leavesGroup}});` +
-            `require("node:fs").writeFileSync(process.argv[1],String(g.pid));setTimeout(()=>{},30000)`;
-          const pipesBefore = activePipes();
-          const started = Date.now();
-          const error = await resolveSecretValue(
-            { fromCommand: [node, '-e', script, pidFile] },
-            { label: 'lbl', timeoutMs: 1500 }
-          ).then(
-            () => undefined,
-            (e: unknown) => e as Error
-          );
-          const elapsed = Date.now() - started;
-          grandchildPid = Number(readFileSync(pidFile, 'utf8'));
+    // Only the direct child is killed (spawning it detached to kill its group was rejected: see
+    // `stop` in secretRef.ts), so the grandchild here OUTLIVES the deadline, still holding the
+    // other end of the pipe. What this pins is that the resolver settles at the deadline anyway
+    // and that OUR end of the pipe is released, so nothing keeps this process's event loop alive.
+    it('a grandchild holding stdout past the deadline neither delays the refusal nor keeps the process alive', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+      const pidFile = join(dir, 'grandchild-pid');
+      let grandchildPid: number | undefined;
+      try {
+        // The child starts a grandchild that INHERITS its stdout, records the grandchild's pid,
+        // and both sleep 30 s: a wrapper script whose inner tool is stuck on a prompt.
+        const grandchild = 'setTimeout(()=>{},30000)';
+        const script =
+          `const g=require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(grandchild)}],` +
+          `{stdio:["ignore","inherit","inherit"]});` +
+          `require("node:fs").writeFileSync(process.argv[1],String(g.pid));setTimeout(()=>{},30000)`;
+        const pipesBefore = activePipes();
+        const started = Date.now();
+        const error = await resolveSecretValue(
+          { fromCommand: [node, '-e', script, pidFile] },
+          { label: 'lbl', timeoutMs: 1500 }
+        ).then(
+          () => undefined,
+          (e: unknown) => e as Error
+        );
+        const elapsed = Date.now() - started;
+        grandchildPid = Number(readFileSync(pidFile, 'utf8'));
 
-          expect(error?.message).toMatch(/timed out: it did not finish within 1500 ms\.$/);
-          expect(elapsed).toBeLessThan(3500);
-          // Nothing of the command's is left keeping this process's event loop alive: our ends of
-          // its pipes are closed even though the grandchild may still hold the other ends.
-          await vi.waitFor(() => expect(activePipes()).toBeLessThanOrEqual(pipesBefore), {
-            timeout: 2000,
-          });
-          if (process.platform !== 'win32' && !leavesGroup) {
-            // POSIX: the command ran in its own process group and the whole group was killed.
-            const gpid = grandchildPid;
-            await vi.waitFor(() => expect(() => process.kill(gpid, 0)).toThrow(), {
-              timeout: 2000,
-            });
+        expect(error?.message).toMatch(/timed out: it did not finish within 1500 ms\.$/);
+        expect(elapsed).toBeLessThan(3500);
+        // Nothing of the command's is left keeping this process's event loop alive: our ends of
+        // its pipes are closed even though the grandchild may still hold the other ends.
+        await vi.waitFor(() => expect(activePipes()).toBeLessThanOrEqual(pipesBefore), {
+          timeout: 2000,
+        });
+      } finally {
+        if (grandchildPid !== undefined) {
+          try {
+            process.kill(grandchildPid);
+          } catch {
+            // already gone
           }
-        } finally {
-          if (grandchildPid !== undefined) {
-            try {
-              process.kill(grandchildPid);
-            } catch {
-              // already gone
-            }
-          }
-          rmSync(dir, { recursive: true, force: true });
         }
+        rmSync(dir, { recursive: true, force: true });
       }
-    );
+    });
 
     it('a command that succeeds leaves no deadline timer behind', async () => {
       const { resolveSecretValue } = await import('#src/config/secretRef.js');
