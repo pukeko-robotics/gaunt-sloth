@@ -611,7 +611,7 @@ What actually changes, if you were using it:
 
 | What `deep` provided | Where you stand now |
 | --- | --- |
-| Subagent dispatch (the `task` tool) | Not available. `subagents` stays a valid config key and a run that declares one says so, but nothing spawns them. |
+| Subagent dispatch (the `task` tool) | The `gth_subagent` tool, offered when [`subagents`](configuration/profiles.md#named-profile-subagents-subagents) declares a subagent. Each entry names a profile rather than a deepagents subagent type. |
 | Automatic history summarization | Not available. |
 | Large-tool-result offload to a file | Not available; oversized tool results are truncated instead. |
 | The toolset, the composed system prompt, the approvals gate, `gth_checklist`, `gth_grep` | Unchanged — these were never `deep`-only. |

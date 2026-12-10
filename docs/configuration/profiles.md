@@ -201,14 +201,49 @@ gth code
 ```
 
 The child resolves the named profile through the same config cascade a top-level `--profile` run does,
-so it picks up that profile's model, tool selection, and prompt files. A subagent whose `profile` has
-no config directory is an error, exactly as selecting a missing profile with `--profile` is.
+so it picks up that profile's model, tool selection, and prompt files. An entry that cannot be offered
+— its profile does not load, it opts out, or the tool is switched off — is left out, and the run
+prints a warning naming the entry and the reason.
 
-> **Not dispatched yet.** No agent backend spawns subagents at present, so a declared `subagents`
-> block has no effect on a run. It stays a valid config key rather than an error, and a run that
-> declares one prints a warning naming the subagents it did not use — so the setting is announced,
-> never quietly ignored. Write the block now if you want it in place; expect no delegation until
-> subagent dispatch ships.
+### How the agent dispatches a subagent (gth_subagent)
+
+Declaring `subagents` is the whole opt-in: the agent gets a built-in `gth_subagent` tool listing each
+available subagent with the description and skills from its [card](#a-subagents-identity-agentcard-and-opting-out-availableassubagent).
+The model calls it with the subagent's name, the task, and optionally a narrower list of tools.
+
+- **The subagent works in a context of its own.** It sees only the task the agent wrote for it, never
+  the conversation, and only its final answer comes back to the agent.
+- **Subagents run one at a time.** A second dispatch while one is running is refused.
+- **Your approvals decide every tool call a subagent makes.** The session's current approval level
+  (including a change made with `/approvals`) and its allow and deny lists apply, and the prompt
+  names the subagent: `The subagent recall wants to use the write_file tool`. Each such approval
+  counts against the turn's 100 approval rounds, so a dispatch that needs more ends the turn.
+- **The subagent uses the parent run's own tools.** Its profile chooses which of them it gets, but
+  it cannot add a tool the parent run did not load, and the parent's tool settings apply inside each
+  tool — a stricter setting in the child profile, such as its `.aiignore` handling or its shell
+  config, does not.
+- **The subagent runs its profile's middleware**, including the custom middleware of a profile
+  written as `.gsloth.config.js`, `.mjs` or `.ts`. That code is trusted as it is in a top-level run
+  of the profile: the limit to the parent's tools covers settings, not code you wrote.
+- **A subagent cannot dispatch subagents of its own.**
+- **A subagent waiting for an approval does not survive the session.** After `--resume`, the agent
+  is told the run was lost and can dispatch it again.
+
+In the TUI, the **Subagents** tab of `/debug` (its first tab) shows each dispatch with the
+subagent's tool calls, its latest status line, and its answer. The conversation itself shows only the agent's
+`gth_subagent` call.
+
+To keep the subagents declared but stop the agent dispatching them, switch the tool off — at the top
+level or per command:
+
+```json
+{
+  "builtInTools": { "gth_checklist": true, "gth_grep": true, "gth_subagent": false }
+}
+```
+
+Only an entry set to `false` (or `{ "enabled": false }`) switches it off: the array form of
+`builtInTools` does not list `gth_subagent`, and leaving it out keeps it on.
 
 ### A subagent's identity (agentCard) and opting out (availableAsSubagent)
 
@@ -239,12 +274,15 @@ example above, `.gsloth/.gsloth-settings/cheap/.gsloth.config.json`:
   the JSON form served at `/.well-known/agent-card.json`. It is validated at load: a missing or empty
   field that A2A 1.0 marks required — such as the card's `name`, `version` or `skills`, an
   interface's `url`, or a skill's `tags` — is a config error naming the field. A card in a higher config layer replaces a lower layer's
-  card whole; the two are never merged. When the profile declares no card, one is built from the
-  `subagents` entry's `name` and `description`.
-- `availableAsSubagent` — `false` stops this profile being spawned as a subagent. Default: `true`.
-
-Like `subagents` itself, both keys are validated but not yet acted on: they take effect when
-subagent dispatch ships.
+  card whole; the two are never merged. The card's `description` and `skills` are what the agent
+  reads about this subagent in the `gth_subagent` tool. Only the profile's own config counts: its
+  own config file, wherever [the profile is looked up](#identity-profiles), and any base it
+  `extends`. A card in your global `~/.gsloth` config describes your top-level agent and is never
+  used for a subagent. When the profile declares no card, one is built from the `subagents` entry's
+  `name` and `description`.
+- `availableAsSubagent` — `false` stops this profile being dispatched as a subagent: its entry is
+  left out of `gth_subagent`, with a warning. Default: `true`. Unlike the card, it is read from the
+  profile's whole config, so `false` in your global `~/.gsloth` config opts out every profile.
 
 ## AG-UI Server Configuration
 

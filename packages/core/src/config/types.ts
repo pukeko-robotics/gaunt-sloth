@@ -150,7 +150,7 @@ export interface CommandToolingConfig {
  * THAT profile's model + tools + prompt (e.g. a cheap flash-lite profile for recall/search
  * subagents while the parent runs on a strong model).
  *
- * No backend spawns subagents today — see the `subagents` field on {@link GthConfig}.
+ * The `gth_subagent` tool dispatches it — see the `subagents` field on {@link GthConfig}.
  *
  * The `profile` is a named profile block created by `gth config profile create <name>` — a
  * `.gsloth/.gsloth-settings/<name>/` config dir, the same discovery convention `--profile` /

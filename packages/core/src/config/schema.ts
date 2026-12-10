@@ -1188,7 +1188,7 @@ const apiCommandSchema = z.object({
 /**
  * GS2-33 — one profile-backed subagent: a `name` the model selects it by, an optional
  * `description`, and the named config `profile` the CHILD resolves through the GS2-1 cascade when
- * spawned. Not dispatched yet — see the `subagents` field below. See {@link SubagentProfileSpec}.
+ * spawned by the `gth_subagent` tool — see the `subagents` field below. See {@link SubagentProfileSpec}.
  */
 const subagentSpecSchema = z.object({
   name: z.string(),
