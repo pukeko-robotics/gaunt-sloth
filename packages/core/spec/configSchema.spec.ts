@@ -166,6 +166,51 @@ describe('config schema (GS2-1 B1)', () => {
       }
     });
 
+    it('GS2-125: allowedOrigins accepts origins and refuses a path, naming the entry', () => {
+      const ok = rawGthConfigSchema.safeParse({
+        a2aAgents: {
+          peer: { allowedOrigins: ['https://a.example', 'http://127.0.0.1:8080/'] },
+        },
+      });
+      expect(ok.success).toBe(true);
+      const bad = rawGthConfigSchema.safeParse({
+        a2aAgents: { peer: { allowedOrigins: ['https://a.example/agent'] } },
+      });
+      expect(bad.success).toBe(false);
+      if (!bad.success) {
+        expect(formatConfigValidationError(bad.error)).toContain('a2aAgents.peer.allowedOrigins.0');
+      }
+    });
+
+    it('GS2-125: commands.api.a2a accepts a token reference, hooks and security schemes', () => {
+      const result = rawGthConfigSchema.safeParse({
+        commands: {
+          api: {
+            a2a: {
+              token: { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+              authorize: () => true,
+              securitySchemes: { key: { apiKeySecurityScheme: { location: 'header', name: 'k' } } },
+              publicUrl: 'https://agent.example',
+            },
+          },
+        },
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it.each([
+      ['verify', { verify: './verify.js' }, 'commands.api.a2a.verify must be a function'],
+      ['authorize', { authorize: true }, 'commands.api.a2a.authorize must be a function'],
+      ['publicUrl', { publicUrl: 'agent.example' }, 'must be an http or https URL'],
+      ['token', { token: { fromEnv: '' } }, 'commands.api.a2a.token'],
+    ])('GS2-125: commands.api.a2a refuses a bad %s', (_key, a2a, message) => {
+      const result = rawGthConfigSchema.safeParse({ commands: { api: { a2a } } });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(formatConfigValidationError(result.error)).toContain(message);
+      }
+    });
+
     it('reports a top-level type mismatch with a (root)-free path', () => {
       const result = rawGthConfigSchema.safeParse({ streamOutput: 'yes' });
       expect(result.success).toBe(false);

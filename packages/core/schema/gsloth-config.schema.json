@@ -788,6 +788,12 @@
                 }
               ]
             }
+          },
+          "allowedOrigins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": {}
@@ -3191,6 +3197,296 @@
                   "type": "string"
                 },
                 "allowHeaders": {
+                  "type": "string"
+                }
+              }
+            },
+            "a2a": {
+              "type": "object",
+              "properties": {
+                "token": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fromEnv": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "fromEnv"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fromCommand": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "fromCommand"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "verify": {},
+                "authorize": {},
+                "securitySchemes": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "apiKeySecurityScheme": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "location": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "name": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "location",
+                          "name"
+                        ]
+                      },
+                      "httpAuthSecurityScheme": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "scheme": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "bearerFormat": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "scheme"
+                        ]
+                      },
+                      "oauth2SecurityScheme": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "flows": {
+                            "type": "object",
+                            "properties": {
+                              "authorizationCode": {
+                                "type": "object",
+                                "properties": {
+                                  "authorizationUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "tokenUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "refreshUrl": {
+                                    "type": "string"
+                                  },
+                                  "scopes": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "pkceRequired": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "authorizationUrl",
+                                  "tokenUrl",
+                                  "scopes"
+                                ]
+                              },
+                              "clientCredentials": {
+                                "type": "object",
+                                "properties": {
+                                  "tokenUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "refreshUrl": {
+                                    "type": "string"
+                                  },
+                                  "scopes": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "tokenUrl",
+                                  "scopes"
+                                ]
+                              },
+                              "implicit": {
+                                "type": "object",
+                                "properties": {
+                                  "authorizationUrl": {
+                                    "type": "string"
+                                  },
+                                  "refreshUrl": {
+                                    "type": "string"
+                                  },
+                                  "scopes": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              },
+                              "password": {
+                                "type": "object",
+                                "properties": {
+                                  "tokenUrl": {
+                                    "type": "string"
+                                  },
+                                  "refreshUrl": {
+                                    "type": "string"
+                                  },
+                                  "scopes": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              },
+                              "deviceCode": {
+                                "type": "object",
+                                "properties": {
+                                  "deviceAuthorizationUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "tokenUrl": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "refreshUrl": {
+                                    "type": "string"
+                                  },
+                                  "scopes": {
+                                    "type": "object",
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "deviceAuthorizationUrl",
+                                  "tokenUrl",
+                                  "scopes"
+                                ]
+                              }
+                            }
+                          },
+                          "oauth2MetadataUrl": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "flows"
+                        ]
+                      },
+                      "openIdConnectSecurityScheme": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "openIdConnectUrl": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": [
+                          "openIdConnectUrl"
+                        ]
+                      },
+                      "mtlsSecurityScheme": {
+                        "type": "object",
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "securityRequirements": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "schemes": {
+                        "type": "object",
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "additionalProperties": {
+                          "type": "object",
+                          "properties": {
+                            "list": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "publicUrl": {
                   "type": "string"
                 }
               }

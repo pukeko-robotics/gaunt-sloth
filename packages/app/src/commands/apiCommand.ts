@@ -56,4 +56,33 @@ export function apiCommand(
         setExitCode(1);
       }
     });
+
+  // GS2-125 — the same agent as an A2A 1.0 endpoint. It reads `commands.api.port` and `host` like
+  // `ag-ui`, and its own settings (the token, the hooks) from `commands.api.a2a`. It has no CORS
+  // option: an A2A caller is a program, not a browser page.
+  api
+    .command('a2a')
+    .description('Start an A2A protocol HTTP server (experimental)')
+    .option('--port <port>', 'Port to listen on', parseIntOption)
+    .option(
+      '--host <host>',
+      'Interface to bind. Default 127.0.0.1 (this machine only). Any other address needs commands.api.a2a.token'
+    )
+    .addHelpText(
+      'after',
+      '\n' + 'Examples:\n' + '  $ gth api a2a\n' + '  $ gth api a2a --port 4100\n'
+    )
+    .action(async (options: { port?: number; host?: string }) => {
+      try {
+        const config = await initConfig(commandLineConfigOverrides);
+        const port = options.port ?? config.commands?.api?.port ?? 3000;
+        const { startA2AServer } = await import('@gaunt-sloth/agent/modules/apiA2AModule.js');
+        // Host precedence and every refusal (no auth off loopback, say) live in the server, so
+        // both doors onto it behave the same.
+        await startA2AServer(config, port, options.host);
+      } catch (error) {
+        displayError(error instanceof Error ? error.message : String(error));
+        setExitCode(1);
+      }
+    });
 }

@@ -4,7 +4,12 @@
  * CLI for gaunt-sloth-api.
  * Usage: gaunt-sloth-api [api-type] [--port <port>] [--host <host>] [--cors-origin <origin>] [--config <path>]
  *
- * Starts an API server. Currently supports 'ag-ui' type.
+ * Starts an API server: 'ag-ui' (the default) or 'a2a' (GS2-125, experimental).
+ *
+ * 'a2a' reads the same port and host precedence, and resolves the rest of its settings
+ * (`commands.api.a2a`: the token, the hooks, the refusals) inside `startA2AServer`, as 'ag-ui' does
+ * inside `startAgUiServer`, so `gth api a2a` and this door cannot drift. `--cors-origin` is refused
+ * with 'a2a' rather than ignored, for the reason `strict: true` is set below.
  *
  * `--host` takes the same shape of precedence as `--port` — flag, then `commands.api.host`, then
  * IPv4 loopback — but it is resolved inside `startAgUiServer` rather than here, so the safe default
@@ -43,14 +48,16 @@ const DEFAULT_PORT = 3000;
 
 const USAGE = `Usage: gaunt-sloth-api [api-type] [--port <port>] [--host <host>] [--cors-origin <origin>] [--config <path>]
 
-Starts an API server. The only api-type is 'ag-ui', which is also the default.
+Starts an API server. The api-type is 'ag-ui' (the default) or 'a2a' (experimental).
 
 Options:
   --port <port>          Port to listen on (1-65535).
   --host <host>          Interface to bind. Default 127.0.0.1, which only this machine can reach;
                          0.0.0.0 (or :: for IPv6 as well) accepts connections from the network.
-                         The server has no authentication, so that is a deliberate exposure.
-  --cors-origin <origin> Browser origin allowed to call this server, sent back as
+                         ag-ui has no authentication, so that is a deliberate exposure. a2a refuses
+                         any address that is not loopback unless commands.api.a2a.token (or a
+                         verify hook) is set, and a wildcard also needs commands.api.a2a.publicUrl.
+  --cors-origin <origin> ag-ui only. Browser origin allowed to call this server, sent back as
                          Access-Control-Allow-Origin. One origin, not a list. Use it when the
                          page is served from somewhere other than the origin in the config.
   -c, --config <path>    Path to a configuration file. The file must exist; naming one skips
@@ -66,7 +73,8 @@ Examples:
   $ gaunt-sloth-api ag-ui --port 4000
   $ gaunt-sloth-api ag-ui --host 0.0.0.0 --port 4000
   $ gaunt-sloth-api ag-ui --port 4000 --cors-origin http://localhost:5556
-  $ gaunt-sloth-api ag-ui --port 4000 --config ./.gsloth.config.json`;
+  $ gaunt-sloth-api ag-ui --port 4000 --config ./.gsloth.config.json
+  $ gaunt-sloth-api a2a --port 4100`;
 
 /**
  * Read `--port` as a port number, or exit 1 naming what was passed.
@@ -132,8 +140,17 @@ async function main() {
     if (apiType === 'ag-ui') {
       displayInfo('Starting AG-UI API server...');
       await startAgUiServer(config, port, values.host, values['cors-origin']);
+    } else if (apiType === 'a2a') {
+      if (values['cors-origin'] !== undefined) {
+        displayError('--cors-origin applies to ag-ui only; an A2A caller is not a browser page.');
+        process.exit(1);
+      }
+      displayInfo('Starting A2A API server...');
+      // Loaded here so the ag-ui path does not load the A2A server's modules.
+      const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+      await startA2AServer(config, port, values.host);
     } else {
-      displayError(`Unknown API type: ${apiType}. Supported types: ag-ui`);
+      displayError(`Unknown API type: ${apiType}. Supported types: ag-ui, a2a`);
       process.exit(1);
     }
   } catch (err) {

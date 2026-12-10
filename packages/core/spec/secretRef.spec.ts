@@ -23,8 +23,11 @@ const activePipes = (): number => activeResources('PipeWrap');
 const activeTimeouts = (): number => activeResources('Timeout');
 
 describe('GS2-125 — resolveSecretValue', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetAllMocks();
+    // Several cells reuse an argv; a cache hit would let them pass without running the command.
+    const { clearSecretCache } = await import('#src/config/secretRef.js');
+    clearSecretCache();
   });
 
   it('returns a literal as given', async () => {
@@ -302,8 +305,11 @@ describe('GS2-125 — resolveSecretValue', () => {
 });
 
 describe('GS2-125 — isSecretReference / describeSecretReference', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.resetAllMocks();
+    // Several cells reuse an argv; a cache hit would let them pass without running the command.
+    const { clearSecretCache } = await import('#src/config/secretRef.js');
+    clearSecretCache();
   });
 
   it('recognises exactly the two reference shapes', async () => {
@@ -325,5 +331,80 @@ describe('GS2-125 — isSecretReference / describeSecretReference', () => {
       'fromCommand ["secret-tool","lookup"]'
     );
     expect(describeSecretReference(SENTINEL)).toBe('a literal value');
+  });
+});
+
+describe('GS2-125 — the fromCommand cache', () => {
+  beforeEach(async () => {
+    vi.resetAllMocks();
+    const { clearSecretCache } = await import('#src/config/secretRef.js');
+    clearSecretCache();
+  });
+
+  /** A command that appends one line to `counter` each run and prints `value`. */
+  const countingCommand = (counter: string, value: string): [string, ...string[]] => [
+    node,
+    '-e',
+    `require("node:fs").appendFileSync(${JSON.stringify(counter)}, "x\\n"); process.stdout.write(${JSON.stringify(value)})`,
+  ];
+  const runs = (counter: string): number => {
+    try {
+      return readFileSync(counter, 'utf8').split('\n').filter(Boolean).length;
+    } catch {
+      return 0;
+    }
+  };
+
+  it('runs one reference once for the life of the process, including concurrent calls', async () => {
+    const { resolveSecretValue } = await import('#src/config/secretRef.js');
+    const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+    try {
+      const counter = join(dir, 'runs');
+      const ref = { fromCommand: countingCommand(counter, 'cached-value') };
+      const [a, b] = await Promise.all([
+        resolveSecretValue(ref, { label: 'one' }),
+        resolveSecretValue(ref, { label: 'two' }),
+      ]);
+      const c = await resolveSecretValue(ref, { label: 'three' });
+      expect([a, b, c]).toEqual(['cached-value', 'cached-value', 'cached-value']);
+      expect(runs(counter)).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not remember a failure, so the next resolution runs the command again', async () => {
+    const { resolveSecretValue } = await import('#src/config/secretRef.js');
+    const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+    try {
+      const counter = join(dir, 'runs');
+      const ref = {
+        fromCommand: [
+          node,
+          '-e',
+          `require("node:fs").appendFileSync(${JSON.stringify(counter)}, "x\\n"); process.exit(3)`,
+        ] as [string, ...string[]],
+      };
+      await expect(resolveSecretValue(ref, { label: 'one' })).rejects.toThrow('exited with code 3');
+      await expect(resolveSecretValue(ref, { label: 'two' })).rejects.toThrow('two:');
+      expect(runs(counter)).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('runs again after clearSecretCache', async () => {
+    const { resolveSecretValue, clearSecretCache } = await import('#src/config/secretRef.js');
+    const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+    try {
+      const counter = join(dir, 'runs');
+      const ref = { fromCommand: countingCommand(counter, 'v') };
+      await resolveSecretValue(ref, { label: 'one' });
+      clearSecretCache();
+      await resolveSecretValue(ref, { label: 'two' });
+      expect(runs(counter)).toBe(2);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

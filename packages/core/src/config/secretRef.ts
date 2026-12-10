@@ -253,7 +253,45 @@ export async function resolveSecretValue(
   if (argv.length === 0 || argv[0].length === 0) {
     throw new SecretReferenceError(`${label}: fromCommand names no program.`);
   }
-  return runSecretCommand(argv, options.timeoutMs ?? DEFAULT_SECRET_COMMAND_TIMEOUT_MS, label);
+  const key = JSON.stringify(argv);
+  const cached = commandSecretCache.get(key);
+  if (cached) return cached;
+  const pending = runSecretCommand(
+    argv,
+    options.timeoutMs ?? DEFAULT_SECRET_COMMAND_TIMEOUT_MS,
+    label
+  );
+  commandSecretCache.set(key, pending);
+  // A failure is not remembered: the next caller runs the command again, so a keyring that was
+  // locked a moment ago, or a prompt the user dismissed, gets another chance.
+  pending.catch(() => {
+    if (commandSecretCache.get(key) === pending) commandSecretCache.delete(key);
+  });
+  return pending;
+}
+
+/**
+ * The process-lifetime cache of `fromCommand` results, keyed by the argv (as JSON).
+ *
+ * WHY: a long-running surface builds its agent more than once. `gth api ag-ui` re-inits per new
+ * client-tool set and an A2A server resolves its token at startup and its peers' headers at each
+ * init, so without a cache a keyring-backed command would run, and possibly prompt, every time.
+ *
+ * - Only `fromCommand` is cached. `fromEnv` costs nothing and prompts nothing, and caching it would
+ *   hide a variable the process changed on purpose.
+ * - The in-flight promise is stored, so two concurrent resolutions of one reference share one run.
+ *   A concurrent caller therefore sees the first caller's label in a failure message.
+ * - A failure is dropped from the cache, so it is retried next time.
+ * - The key is the reference alone: the same argv under two config paths runs once.
+ */
+const commandSecretCache = new Map<string, Promise<string>>();
+
+/**
+ * Forget every cached `fromCommand` result. For tests, and for an embedder that knows a secret
+ * was rotated; nothing in gaunt-sloth calls it.
+ */
+export function clearSecretCache(): void {
+  commandSecretCache.clear();
 }
 
 /**

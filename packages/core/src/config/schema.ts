@@ -1164,28 +1164,6 @@ const execCommandSchema = z.object({
   binaryFormats: binaryFormatsSchema.optional(),
 });
 
-const apiCommandSchema = z.object({
-  filesystem: filesystemSchema.optional(),
-  builtInTools: builtInToolsSchema.optional(),
-  // CFG-27/§9.1 — per-command approvals. It overrides only the fields it names: `mode`, `rater`,
-  // `alignmentChecker`, `raterTimeoutMs` and `allow` replace the root's; `deny`/`escalate`
-  // concatenate.
-  approvals: approvalsSchema.optional(),
-  port: z.number().optional(),
-  // The interface the AG-UI server binds. Absent means IPv4 loopback, so the unauthenticated
-  // endpoint is reachable only from this machine unless someone says otherwise; `0.0.0.0` (or `::`
-  // for IPv6 as well) opens it to the network. Any string node's `listen` accepts is valid — an
-  // address, `::`, or a hostname — so this is not an enum.
-  host: z.string().optional(),
-  cors: z
-    .object({
-      allowOrigin: z.string().optional(),
-      allowMethods: z.string().optional(),
-      allowHeaders: z.string().optional(),
-    })
-    .optional(),
-});
-
 /**
  * GS2-33 — one profile-backed subagent: a `name` the model selects it by, an optional
  * `description`, and the named config `profile` the CHILD resolves through the GS2-1 cascade when
@@ -1394,6 +1372,77 @@ export const agentCardSchema = z.object(
  */
 export type AgentCardConfig = z.input<typeof agentCardSchema>;
 
+/**
+ * GS2-125 — a secret given in config: a literal string, `{ fromEnv: "NAME" }`, or
+ * `{ fromCommand: ["program", ...args] }`. The reference objects are strict, so a misspelt key or
+ * an object naming both sources is refused rather than read as a literal. Resolved by
+ * `resolveSecretValue` in `config/secretRef.ts`, which also checks the shape at run time for
+ * JS/TS configs. Exported so every secret-bearing key (an `a2aAgents` header, the A2A server
+ * token, and later MCP headers under CFG-4) shares one definition.
+ */
+export const secretValueSchema = z.union([
+  z.string(),
+  z.strictObject({ fromEnv: z.string().min(1) }),
+  z.strictObject({ fromCommand: z.array(z.string()).min(1) }),
+]);
+
+/**
+ * A hook a JS/TS config supplies as a function. JSON cannot hold a function, so the value a JSON
+ * config could put here (a string naming a module, say) is refused with a message saying where
+ * hooks come from, instead of being carried to startup and failing there. Typed `unknown` so the
+ * JSON schema says nothing about it; the refinement runs in validation only.
+ */
+const configHookSchema = (path: string) =>
+  z
+    .unknown()
+    .refine(
+      (value) => value === undefined || typeof value === 'function',
+      `${path} must be a function, so it can only be set from a JS or TS config.`
+    )
+    .optional();
+
+/**
+ * GS2-125 — `commands.api.a2a`, the settings `gth api a2a` reads beside `commands.api.port` and
+ * `host`. See `GthConfig.commands.api.a2a` for what each key does.
+ */
+const a2aServerSchema = z.object({
+  token: secretValueSchema.optional(),
+  verify: configHookSchema('commands.api.a2a.verify'),
+  authorize: configHookSchema('commands.api.a2a.authorize'),
+  securitySchemes: z.record(z.string(), a2aSecuritySchemeSchema).optional(),
+  securityRequirements: z.array(a2aSecurityRequirementSchema).optional(),
+  publicUrl: z
+    .string()
+    .refine(
+      (value) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol),
+      'commands.api.a2a.publicUrl must be an http or https URL.'
+    )
+    .optional(),
+});
+
+const apiCommandSchema = z.object({
+  filesystem: filesystemSchema.optional(),
+  builtInTools: builtInToolsSchema.optional(),
+  // CFG-27/§9.1 — per-command approvals. It overrides only the fields it names: `mode`, `rater`,
+  // `alignmentChecker`, `raterTimeoutMs` and `allow` replace the root's; `deny`/`escalate`
+  // concatenate.
+  approvals: approvalsSchema.optional(),
+  port: z.number().optional(),
+  // The interface the AG-UI and A2A servers bind. Absent means IPv4 loopback, so the endpoint is
+  // reachable only from this machine unless someone says otherwise; `0.0.0.0` (or `::` for IPv6 as
+  // well) opens it to the network. Any string node's `listen` accepts is valid — an address, `::`,
+  // or a hostname — so this is not an enum.
+  host: z.string().optional(),
+  cors: z
+    .object({
+      allowOrigin: z.string().optional(),
+      allowMethods: z.string().optional(),
+      allowHeaders: z.string().optional(),
+    })
+    .optional(),
+  a2a: a2aServerSchema.optional(),
+});
+
 const commandsSchema = z.object({
   pr: prCommandSchema.optional(),
   review: reviewCommandSchema.optional(),
@@ -1451,20 +1500,6 @@ export const evalToolCallArgsSchema = z.boolean({
 });
 
 /**
- * GS2-125 — a secret given in config: a literal string, `{ fromEnv: "NAME" }`, or
- * `{ fromCommand: ["program", ...args] }`. The reference objects are strict, so a misspelt key or
- * an object naming both sources is refused rather than read as a literal. Resolved by
- * `resolveSecretValue` in `config/secretRef.ts`, which also checks the shape at run time for
- * JS/TS configs. Exported so every secret-bearing key (an `a2aAgents` header, the A2A server
- * token, and later MCP headers under CFG-4) shares one definition.
- */
-export const secretValueSchema = z.union([
-  z.string(),
-  z.strictObject({ fromEnv: z.string().min(1) }),
-  z.strictObject({ fromCommand: z.array(z.string()).min(1) }),
-]);
-
-/**
  * One `a2aAgents` entry. Loose, so extra keys a JS/TS config carries pass through. `headers` are
  * sent on every request to the agent, the card fetch included, and each value is a
  * {@link secretValueSchema} because a header is how a credential is presented.
@@ -1478,6 +1513,24 @@ const a2aAgentEntrySchema = z.looseObject({
   agentId: z.string().optional(),
   agentUrl: z.string().optional(),
   headers: z.record(z.string(), secretValueSchema).optional(),
+  // Each entry is an origin and nothing more (scheme, host, optional port), because a path here
+  // would suggest a narrower rule than the origin check the client applies.
+  allowedOrigins: z
+    .array(
+      z.string().refine((value) => {
+        if (!URL.canParse(value)) return false;
+        const url = new URL(value);
+        return (
+          /^https?:$/.test(url.protocol) &&
+          url.pathname === '/' &&
+          url.search === '' &&
+          url.hash === '' &&
+          url.username === '' &&
+          url.password === ''
+        );
+      }, 'must be an origin such as https://agent.example.com (scheme, host and optional port, no path).')
+    )
+    .optional(),
 });
 
 /**

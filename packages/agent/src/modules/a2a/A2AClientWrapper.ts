@@ -9,6 +9,7 @@ import {
   ClientFactory,
   ClientFactoryOptions,
   DefaultAgentCardResolver,
+  type AgentCardResolver,
   JsonRpcTransportFactory,
   RestTransportFactory,
   type Transport,
@@ -37,23 +38,179 @@ export interface A2AClientConfig {
    * `config/secretRef.ts`); the wrapper never logs them.
    */
   headers?: Record<string, string>;
+  /**
+   * GS2-125 — the origins that may receive {@link headers}. Unset, any origin the card names may;
+   * see {@link headerOriginPolicy} for the whole rule.
+   */
+  allowedOrigins?: string[];
 }
+
+/**
+ * GS2-125 — where an agent's configured headers may be sent (decided 2026-12-11, GS2-125's
+ * "Where client headers may go").
+ *
+ * - **No `https` to `http` downgrade.** When `agentUrl` is `https`, a plain `http` URL never
+ *   receives them, whatever `allowedOrigins` says.
+ * - **`allowedOrigins` set:** only those origins receive them.
+ * - **`allowedOrigins` unset:** any origin does. The card's own host already received the
+ *   credential on the card fetch, so an interface the card names on another origin is a
+ *   misconfiguration risk rather than a new leak, and refusing it would break the common split of a
+ *   card on `example.com` with the endpoint on `a2a.example.com`.
+ *
+ * Origins compare exactly as `URL.origin` gives them, so `localhost` and `127.0.0.1` are different
+ * origins.
+ */
+export interface HeaderOriginPolicy {
+  /** Whether an `allowedOrigins` list was configured. */
+  readonly restricted: boolean;
+  /** Why `url` may not receive the headers, or `undefined` when it may. */
+  refusal(url: URL): string | undefined;
+}
+
+/** Build the {@link HeaderOriginPolicy} for one agent. Throws when the list cannot work at all. */
+export function headerOriginPolicy(
+  agentId: string,
+  agentUrl: string,
+  allowedOrigins?: string[]
+): HeaderOriginPolicy {
+  const home = new URL(agentUrl);
+  const allowed = allowedOrigins?.map((origin) => new URL(origin).origin);
+  const listed = allowed?.join(', ');
+  if (allowed && !allowed.includes(home.origin)) {
+    // The card itself is fetched from `agentUrl`, so a list without its origin refuses every
+    // request. Said once, here, rather than as a refusal on the first fetch.
+    throw new Error(
+      `a2aAgents "${agentId}": the agentUrl origin ${home.origin} is not in allowedOrigins ` +
+        `(${listed}), so its headers could not even be sent to fetch the card. Add it to the list.`
+    );
+  }
+  return {
+    restricted: allowed !== undefined,
+    refusal(url) {
+      if (home.protocol === 'https:' && url.protocol === 'http:') {
+        return (
+          `${url.origin} is plain http while the agentUrl origin ${home.origin} is https, ` +
+          `and the configured headers are never sent over a downgrade`
+        );
+      }
+      if (allowed && !allowed.includes(url.origin)) {
+        return `${url.origin} is not in allowedOrigins (${listed}) for the agentUrl origin ${home.origin}`;
+      }
+      return undefined;
+    },
+  };
+}
+
+/** The statuses `fetch` follows as redirects. */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+/** The most redirects one request follows, as `fetch` itself allows. */
+const MAX_REDIRECTS = 20;
 
 /**
  * GS2-125 — wrap `fetch` so every request carries `headers`. A configured header REPLACES a
  * same-named header the SDK set, because the configured one is the user's explicit credential.
  * Handles both a URL and a `Request` as the first argument.
+ *
+ * With a `policy`, a request to a URL the policy refuses is not sent at all.
+ *
+ * **Redirects are followed here, not by `fetch`**, because `fetch` drops only `Authorization` on a
+ * cross-origin redirect and forwards every other header. Measured on Node 24 (GS2-125 Task 2): a
+ * 307 from one origin to another arrived without `Authorization` but with `X-Api-Key`, so a key in
+ * a custom header would follow a redirect anywhere. Each hop is held to the same rule as the first
+ * request: a hop the policy refuses is not followed and the request fails, naming both origins.
+ * With no `allowedOrigins` list, a hop to another origin is followed WITHOUT the configured headers,
+ * which is what `fetch` already does for `Authorization`, extended to every header the user
+ * configured. A caller that asks for `redirect: 'manual'` or `'error'` itself gets exactly that.
  */
 export function fetchWithHeaders(
   headers: Record<string, string>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  policy?: HeaderOriginPolicy
 ): typeof fetch {
-  return (input, init) => {
+  return async (input, init) => {
     const merged = new Headers(input instanceof Request ? input.headers : undefined);
     new Headers(init?.headers).forEach((value, name) => merged.set(name, value));
     for (const [name, value] of Object.entries(headers)) merged.set(name, value);
-    return fetchImpl(input, { ...init, headers: merged });
+
+    let url = new URL(input instanceof Request ? input.url : input.toString());
+    const firstRefusal = policy?.refusal(url);
+    if (firstRefusal) {
+      throw new Error(`Refusing to send the configured A2A headers: ${firstRefusal}.`);
+    }
+    if (init?.redirect === 'manual' || init?.redirect === 'error') {
+      return fetchImpl(input, { ...init, headers: merged });
+    }
+
+    // The body is read once so a 307/308 can send it again; a stream could not be replayed.
+    const request = new Request(input, init);
+    let method = request.method;
+    let body: ArrayBuffer | undefined =
+      request.body === null ? undefined : await request.arrayBuffer();
+    for (let hop = 0; ; hop++) {
+      const response = await fetchImpl(url, {
+        ...init,
+        method,
+        headers: merged,
+        body,
+        redirect: 'manual',
+      });
+      const location = response.headers.get('location');
+      if (!REDIRECT_STATUSES.has(response.status) || location === null) return response;
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error(
+          `A2A request to ${url.origin} redirected more than ${MAX_REDIRECTS} times.`
+        );
+      }
+      const next = new URL(location, url);
+      const refusal = policy?.refusal(next);
+      if (refusal) {
+        throw new Error(
+          `Refusing to follow a redirect from ${url.origin} to ${next.origin}: ${refusal}.`
+        );
+      }
+      if (next.origin !== url.origin && !policy?.restricted) {
+        for (const name of Object.keys(headers)) merged.delete(name);
+      }
+      // As `fetch` does: 303 always becomes a GET, and so does a POST answered with 301 or 302.
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) && method === 'POST')
+      ) {
+        method = 'GET';
+        body = undefined;
+        merged.delete('content-type');
+        merged.delete('content-length');
+      }
+      await response.body?.cancel();
+      url = next;
+    }
   };
+}
+
+/**
+ * GS2-125 — check a resolved card against the header policy: every interface it names must be one
+ * the configured headers may go to, or the card is refused with both origins named. Only applied
+ * when headers are configured, since the rule is about where they go.
+ */
+export function checkCardOrigins(
+  agentId: string,
+  card: AgentCard,
+  policy: HeaderOriginPolicy
+): AgentCard {
+  for (const face of card.supportedInterfaces ?? []) {
+    if (!URL.canParse(face.url)) {
+      throw new Error(
+        `a2aAgents "${agentId}": refusing the agent card, because an interface URL does not parse.`
+      );
+    }
+    const refusal = policy.refusal(new URL(face.url));
+    if (refusal) {
+      throw new Error(
+        `a2aAgents "${agentId}": refusing the agent card, because its interface at ${refusal}.`
+      );
+    }
+  }
+  return card;
 }
 
 /**
@@ -126,13 +283,31 @@ export class A2AClientWrapper {
     // resolver and to both transport factories (which forward it to the v0.3 transports too), so
     // the card fetch is authenticated as well as the calls. With no headers no `fetchImpl` is
     // passed at all, leaving the SDK's own fetch path untouched.
+    //
+    // The same wrapper holds every request, redirects included, to the header origin policy, and
+    // the card resolver is wrapped so a card naming an interface the headers may not reach is
+    // refused before a transport is chosen (see `headerOriginPolicy`). None of it applies with no
+    // headers, because the rule is about where they go.
     const headers = config.headers ?? {};
-    const fetchOption =
-      Object.keys(headers).length > 0 ? { fetchImpl: fetchWithHeaders(headers) } : {};
+    const hasHeaders = Object.keys(headers).length > 0;
+    const policy = hasHeaders
+      ? headerOriginPolicy(config.agentId, config.agentUrl, config.allowedOrigins)
+      : undefined;
+    const fetchOption = hasHeaders ? { fetchImpl: fetchWithHeaders(headers, fetch, policy) } : {};
     const legacyCompat = { enabled: true };
+    const baseResolver = new DefaultAgentCardResolver({ legacyCompat, ...fetchOption });
+    const agentId = config.agentId;
+    const cardResolver: AgentCardResolver = policy
+      ? {
+          resolve: async (baseUrl, path) =>
+            checkCardOrigins(agentId, await baseResolver.resolve(baseUrl, path), policy),
+          normalizeAgentCard: (card) =>
+            checkCardOrigins(agentId, baseResolver.normalizeAgentCard(card), policy),
+        }
+      : baseResolver;
     const factory = new ClientFactory(
       ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
-        cardResolver: new DefaultAgentCardResolver({ legacyCompat, ...fetchOption }),
+        cardResolver,
         transports: [
           new JsonRpcTransportFactory({ legacyCompat, ...fetchOption }),
           new RestTransportFactory({ legacyCompat, ...fetchOption }),

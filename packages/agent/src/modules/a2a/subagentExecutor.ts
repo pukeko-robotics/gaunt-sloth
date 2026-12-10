@@ -57,7 +57,7 @@ import {
   type ExecutionEventBus,
   type RequestContext,
 } from '@a2a-js/sdk/server';
-import { AIMessage, HumanMessage, type BaseMessage } from '@langchain/core/messages';
+import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type { StructuredToolInterface } from '@langchain/core/tools';
 import { MemorySaver } from '@langchain/langgraph';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
@@ -81,6 +81,7 @@ import { getNewRunnableConfig } from '@gaunt-sloth/core/utils/llmUtils.js';
 import { getDefaultTools } from '#src/builtInToolsConfig.js';
 import { isAvailableAsSubagent } from '#src/modules/a2a/agentCard.js';
 import { createResolvers } from '#src/resolvers.js';
+import { dataPart, messageText, readData, readText, textPart } from '#src/modules/a2a/parts.js';
 
 /**
  * The parent's dispatch tool. A child never binds it: that is the nesting cap. Re-exported from
@@ -242,52 +243,6 @@ function a2aAgentIds(config: GthConfig): string[] {
   return Object.values(config.a2aAgents ?? {})
     .map((entry) => (entry as { agentId?: unknown })?.agentId)
     .filter((id): id is string => typeof id === 'string' && id.length > 0);
-}
-
-/** The text of a message's content, whether a string or a list of content blocks. */
-function messageText(message: BaseMessage): string {
-  const content = message.content;
-  if (typeof content === 'string') return content;
-  return content
-    .map((block) =>
-      typeof block === 'string'
-        ? block
-        : block.type === 'text' && typeof block.text === 'string'
-          ? block.text
-          : ''
-    )
-    .join('');
-}
-
-const textPart = (value: string): Part => ({
-  content: { $case: 'text', value },
-  metadata: undefined,
-  filename: '',
-  mediaType: 'text/plain',
-});
-
-const dataPart = (value: unknown): Part => ({
-  content: { $case: 'data', value },
-  metadata: undefined,
-  filename: '',
-  mediaType: 'application/json',
-});
-
-/** The value of the first data part holding `key`, or `undefined`. */
-function readData(message: Message | undefined, key: string): unknown {
-  for (const part of message?.parts ?? []) {
-    const content = part.content;
-    if (content?.$case !== 'data') continue;
-    const value = content.value as Record<string, unknown> | undefined;
-    if (value && typeof value === 'object' && key in value) return value[key];
-  }
-  return undefined;
-}
-
-function readText(message: Message | undefined): string {
-  return (message?.parts ?? [])
-    .map((part) => (part.content?.$case === 'text' ? part.content.value : ''))
-    .join('');
 }
 
 /** One live subagent task: its agent and saver survive across both `execute` calls. */

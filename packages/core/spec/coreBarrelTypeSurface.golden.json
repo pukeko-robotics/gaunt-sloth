@@ -7,6 +7,31 @@
       "arity": 0
     },
     {
+      "name": "A2AAuthorizeHook",
+      "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "A2APrincipal",
+      "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "A2AServerConfig",
+      "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "A2AServerRequest",
+      "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "A2AVerifyHook",
+      "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
       "name": "AgentCardConfig",
       "file": "config/schema.d.ts",
       "arity": 0

@@ -395,6 +395,35 @@ describe('EXT-80 — a mid-session rung change decides the gate (real createAgen
         expect(parked).toEqual([]);
       }
     );
+
+    /**
+     * GS2-125 — the A2A server runs as `api` too but answers its interrupts, and declares so with
+     * `answersApprovals: true`. The same session then parks every call any rung could gate, at
+     * every rung, instead of running it: the opposite of the AG-UI cells above, from one option.
+     */
+    it.each(APPROVAL_RUNGS)(
+      'parks write_file and runs nothing on an api session that answers approvals, at %s',
+      async (rung) => {
+        const { GthLangChainAgent } = await import('#src/core/GthLangChainAgent.js');
+        const agent = new GthLangChainAgent(vi.fn(), {
+          resolveTools: async () => makeTools(),
+          resolveMiddleware: async (m: unknown[] | undefined) => m ?? [],
+        } as never);
+        const config = {
+          ...BASE_CONFIG,
+          llm: new ScriptedToolCallingModel([
+            { name: 'write_file', args: { path: 'notes.md', content: 'hi' } },
+          ]),
+          approvals: rung,
+        } as unknown as GthConfig;
+        await agent.init('api', config, new MemorySaver(), { answersApprovals: true });
+
+        const parked = await runApiTurn(agent, `api-answers-${rung}`);
+
+        expect(ran).toEqual([]);
+        expect(parked.map((p) => p.name)).toEqual(['write_file']);
+      }
+    );
   });
 
   /**

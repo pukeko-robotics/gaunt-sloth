@@ -910,6 +910,7 @@ export class GthLangChainAgent extends GthAbstractAgent {
     // `compactHeaderStatus` and by nothing else; it deliberately does NOT feed `this.command`,
     // which selects the mode prompt.
     this.displayCommand = options?.displayCommand;
+    this.answersApprovalsOverride = options?.answersApprovals;
     debugLog(`GthLangChainAgent.init called with command: ${command || 'default'}`);
 
     // Merge command-specific filesystem config if provided
@@ -1384,7 +1385,9 @@ export class GthLangChainAgent extends GthAbstractAgent {
     // fallback here — both are non-empty at `manual` and `write`, which is precisely where an
     // AG-UI server's writes and MCP calls would vanish, or be announced as approvable when nothing
     // will ever approve them.
-    const answersApprovals = commandAnswersApprovals(this.command);
+    // GS2-125 — the surface may declare this itself (see `GthAgentInitOptions.answersApprovals`);
+    // the A2A server does, so it runs as `api` and still gets the full interrupt set.
+    const answersApprovals = this.answersApprovalsOverride ?? commandAnswersApprovals(this.command);
     const noDrainTools = gateShell ? [SHELL_TOOL_NAME] : [];
     // The LIVE gated set — what THIS rung gates — for the §4.5 tool descriptions below. Narrower
     // than the interrupt set at the rated rungs, and it must stay so: a description promising an

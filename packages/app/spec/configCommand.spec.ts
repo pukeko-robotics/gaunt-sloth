@@ -109,6 +109,26 @@ describe('configCommand', () => {
       expect(JSON.stringify(out)).not.toContain('literal-header-secret');
     });
 
+    it('GS2-125: masks a literal A2A server token at its real path and prints a reference', async () => {
+      const { redactConfigForPrint } = await import('#src/commands/configCommand.js');
+      const literal = redactConfigForPrint({
+        llm: {} as unknown as BaseChatModel,
+        commands: {
+          api: { a2a: { token: 'literal-server-token', publicUrl: 'http://a.example' } },
+        },
+      } as unknown as GthConfig) as { commands: { api: { a2a: Record<string, unknown> } } };
+      expect(literal.commands.api.a2a).toEqual({
+        token: '***REDACTED***',
+        publicUrl: 'http://a.example',
+      });
+
+      const reference = redactConfigForPrint({
+        llm: {} as unknown as BaseChatModel,
+        commands: { api: { a2a: { token: { fromEnv: 'A2A_SERVER_TOKEN' } } } },
+      } as unknown as GthConfig) as { commands: { api: { a2a: Record<string, unknown> } } };
+      expect(reference.commands.api.a2a.token).toEqual({ fromEnv: 'A2A_SERVER_TOKEN' });
+    });
+
     it('does not mutate the input config', async () => {
       const { redactConfigForPrint } = await import('#src/commands/configCommand.js');
       const config = {

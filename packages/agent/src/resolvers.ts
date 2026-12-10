@@ -402,7 +402,7 @@ async function getA2ATools(config: GthConfig): Promise<StructuredToolInterface[]
 
   for (const [key, agentConfig] of Object.entries(config.a2aAgents ?? {})) {
     debugLog(`Adding A2A agent tool: ${key}`);
-    const { agentId, agentUrl, headers } = agentConfig;
+    const { agentId, agentUrl, headers, allowedOrigins } = agentConfig;
     // The schema validates each layer alone, so a layer may omit these (it overrides one field
     // of an inherited entry); the MERGED entry is the first place their absence is an error.
     const missing = [
@@ -423,6 +423,7 @@ async function getA2ATools(config: GthConfig): Promise<StructuredToolInterface[]
         agentId,
         agentUrl,
         ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
+        ...(allowedOrigins ? { allowedOrigins } : {}),
       })
     );
   }

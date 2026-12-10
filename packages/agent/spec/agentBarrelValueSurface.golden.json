@@ -50,6 +50,10 @@
       "kind": "function"
     },
     {
+      "name": "checkCardOrigins",
+      "kind": "function"
+    },
+    {
       "name": "convertMessage",
       "kind": "function"
     },
@@ -95,6 +99,10 @@
     },
     {
       "name": "getDefaultTools",
+      "kind": "function"
+    },
+    {
+      "name": "headerOriginPolicy",
       "kind": "function"
     },
     {

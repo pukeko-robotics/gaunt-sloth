@@ -241,9 +241,22 @@ credential by reference rather than as a literal:
   shell and with a 10-second timeout, and uses its output with trailing whitespace trimmed.
 - A plain string is sent as is.
 
-The value is resolved when the session starts. An unset variable, a command that fails, times out
-or prints nothing, stops the session with an error naming the header and the reference, never the
-value. `gth config print` shows a reference as written and hides every literal header value.
+The value is resolved when the session starts, and a `fromCommand` runs once per process. An unset
+variable, a command that fails, times out or prints nothing, stops the session with an error naming
+the header and the reference, never the value. `gth config print` shows a reference as written and
+hides every literal header value.
+
+By default the headers go to whichever URLs the agent's card names. To keep them on known hosts,
+list the origins that may receive them:
+
+```json
+"allowedOrigins": ["https://agents.example.com"]
+```
+
+A card naming an interface on any other origin is then refused, and so is a redirect to one. Listing
+the `agentUrl` origin alone keeps the headers on that host. Whatever the list says, when `agentUrl`
+is `https` the headers are never sent to a plain `http` URL. A redirect to another origin with no
+list set is followed without the headers.
 
 A complete working example, against a local time agent on Vertex AI — `writeOutputToFile: false`
 keeps an interactive experiment from writing every run out to a file:

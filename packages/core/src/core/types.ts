@@ -922,6 +922,26 @@ export interface GthAgentInitOptions {
    * answer for every command whose verb IS its name.
    */
   displayCommand?: string;
+  /**
+   * GS2-125 — whether something will answer this agent's approval interrupts, declared by the
+   * surface that builds it. Omitted, the command decides through `commandAnswersApprovals`, which
+   * is what every surface did before this option existed.
+   *
+   * WHY AN OPTION AND NOT A NEW COMMAND. The A2A server (`gth api a2a`) is the first surface that
+   * runs as `api` and still answers interrupts: it settles each one itself (Task 2 fails the task,
+   * GS2-125's later tasks answer or forward it). Keeping the command `api` keeps everything else
+   * the command selects the same as the AG-UI server's: the `commands.api` config block, the mode
+   * prompt, and `COMMAND_CARRIES_USER_PROVENANCE.api = false`, which tells the rater the message is
+   * a remote client's and not the user's own words. The rejected alternative was a new `GthCommand`
+   * member (`a2a`): it would need a row in every `Record<GthCommand, …>` table, a config block and a
+   * mode prompt of its own, and adding a member to an exported union is a break for embedders that
+   * switch over it exhaustively. Only the one property differs, so only that property is declared.
+   *
+   * Setting it `true` wires the full interrupt set: every bound tool any rung could gate. Setting it
+   * on a surface that does NOT drain interrupts parks those calls forever, so the AG-UI server
+   * never passes it.
+   */
+  answersApprovals?: boolean;
 }
 
 export interface GthAgentInterface {

@@ -33,11 +33,108 @@ export interface A2AAgentConfig {
   agentUrl?: string;
   /**
    * HTTP headers sent on every request to the agent, the card fetch included. A value may be a
-   * literal or a reference (`{ fromEnv }` or `{ fromCommand }`), resolved once when the tool is
-   * built; the resolved value is never printed or written back into the config.
+   * literal or a reference (`{ fromEnv }` or `{ fromCommand }`), resolved when the tool is built
+   * (a `fromCommand` runs once per process); the resolved value is never printed or written back
+   * into the config.
+   *
+   * Where they may go: see {@link allowedOrigins}. Whatever that says, when `agentUrl` is `https`
+   * they are never sent to a plain `http` URL.
    */
   headers?: Record<string, SecretValue>;
+  /**
+   * The origins (`https://agent.example.com`, with a port when it is not the default) that may
+   * receive {@link headers}. Unset, they go wherever the agent's card points, as the card's own
+   * host already received them on the card fetch. Set, a card naming an interface on any other
+   * origin is refused, and a redirect to another origin is not followed. Listing the `agentUrl`
+   * origin alone keeps the credential on that one origin.
+   */
+  allowedOrigins?: string[];
   [key: string]: unknown;
+}
+
+/**
+ * GS2-125 — what the A2A server hands a `verify` or `authorize` hook about one request. The card
+ * route is public and never reaches a hook; every other route does.
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2AServerRequest {
+  /** The HTTP method. */
+  method: string;
+  /** The path within the server, for example `/a2a/jsonrpc`. */
+  path: string;
+  /** The request headers, names lower-cased. */
+  headers: Record<string, string | string[] | undefined>;
+  /** The JSON body as parsed, or `undefined` when the request had none. */
+  body: unknown;
+  /** The body exactly as received, for a hook that checks a signature over it. */
+  rawBody: Buffer | undefined;
+  /** The peer address the socket reports. */
+  remoteAddress: string | undefined;
+}
+
+/**
+ * GS2-125 — who a request comes from, as a `verify` hook (or the built-in bearer check) decided.
+ * `id` names the caller in logs and to the SDK; the rest is whatever the hook wants `authorize`
+ * to see.
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2APrincipal {
+  id: string;
+  [key: string]: unknown;
+}
+
+/**
+ * GS2-125 — a custom verifier: return `{ principal }` to accept the request, or `null`/`false` (or
+ * throw) to refuse it with 401.
+ * @experimental A2A support is experimental and may change.
+ */
+export type A2AVerifyHook = (
+  request: A2AServerRequest
+) =>
+  { principal: A2APrincipal } | null | false | Promise<{ principal: A2APrincipal } | null | false>;
+
+/**
+ * GS2-125 — a request-level authorization hook, called after authentication on every request
+ * except the card fetch, so before any task starts or any message is accepted. Only `true`
+ * allows; anything else, a throw included, refuses the request with 403.
+ * @experimental A2A support is experimental and may change.
+ */
+export type A2AAuthorizeHook = (args: {
+  principal: A2APrincipal;
+  request: A2AServerRequest;
+}) => boolean | Promise<boolean>;
+
+/**
+ * GS2-125 — `commands.api.a2a`, the settings of `gth api a2a`.
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2AServerConfig {
+  /**
+   * The bearer token callers must present (`Authorization: Bearer <token>`). A literal or a
+   * reference (`{ fromEnv }`, `{ fromCommand }`), resolved once at startup. The card then declares
+   * an `http` bearer scheme. Mutually exclusive with {@link verify}.
+   */
+  token?: SecretValue;
+  /**
+   * A custom verifier, from a JS/TS config only. Mutually exclusive with {@link token}. Declare
+   * what it checks in {@link securitySchemes} so the card tells callers how to authenticate.
+   */
+  verify?: A2AVerifyHook;
+  /** A request-level authorization hook, from a JS/TS config only. */
+  authorize?: A2AAuthorizeHook;
+  /**
+   * The security schemes the card declares when {@link verify} is set (A2A 1.0 JSON form). With
+   * {@link token} the card declares a bearer scheme itself, and this is not read.
+   */
+  securitySchemes?: NonNullable<AgentCardConfig['securitySchemes']>;
+  /** The card's `securityRequirements` to go with {@link securitySchemes}. */
+  securityRequirements?: NonNullable<AgentCardConfig['securityRequirements']>;
+  /**
+   * The base URL callers reach this server at, when it differs from the bound address: a wildcard
+   * bind (`0.0.0.0`, `::`) or a proxy in front. The card's interface URLs are built from it.
+   * Required for a wildcard bind, because `http://0.0.0.0:…` reaches nothing.
+   */
+  publicUrl?: string;
 }
 
 /**
@@ -575,6 +672,8 @@ export interface GthConfig {
         allowMethods?: string;
         allowHeaders?: string;
       };
+      /** GS2-125 — the A2A server (`gth api a2a`). See {@link A2AServerConfig}. */
+      a2a?: A2AServerConfig;
     };
   };
   /**
