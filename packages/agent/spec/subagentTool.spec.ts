@@ -378,6 +378,29 @@ describe('gth_subagent — gating through the real runner', () => {
     },
     HANG_GUARD_MS
   );
+
+  it(
+    'a child that is still working after an approval is waited for: the observation is its final answer',
+    async () => {
+      const slow = childCalls(['write_file', { path: 'slow.txt', content: 'x' }]);
+      const s = await session({
+        parentStep: dispatchOnce({ task: 'write it slowly' }),
+        // Every step after the approval takes real time, so a follow-up that returned before the
+        // child settled would read it as still working.
+        childStep: async (messages, model) => {
+          if (messages.some((m) => ToolMessage.isInstance(m))) {
+            await new Promise((resolve) => setTimeout(resolve, 150));
+          }
+          return slow(messages, model);
+        },
+      });
+      await s.runner.processMessages([new HumanMessage('go')]);
+      const [observation] = subagentObservations(s.parent);
+      expect(observation.status).not.toBe('error');
+      expect(observation.content).toBe('final: Successfully wrote to slow.txt');
+    },
+    HANG_GUARD_MS
+  );
 });
 
 describe('gth_subagent — replay safety and the serial slot', () => {
