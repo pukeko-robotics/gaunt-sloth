@@ -172,6 +172,8 @@ import {
 } from '#src/utils/debugUtils.js';
 import { updateCrashContext } from '#src/utils/crashHandler.js';
 import { setToolDisplayConfig } from '#src/core/toolDisplay.js';
+import { describeSubagentRefusal, type RefusedSubagent } from '#src/core/subagentOffer.js';
+import { SUBAGENT_TOOL_NAME } from '#src/config/shell-policy.js';
 import type { CompactConversationOptions, ConversationCompaction } from '#src/core/compaction.js';
 import type { AutocompactStatus } from '#src/core/compactionThreshold.js';
 import type { TokenBudget } from '#src/config/tokenBudget.js';
@@ -205,9 +207,11 @@ const CRASH_TRANSCRIPT_TAIL_MESSAGES = 8;
 
 /**
  * The most tool-approval resume rounds one turn's drain loop runs before it gives up, on both the
- * string and the typed-event paths. Each gated tool call the model makes is one round.
+ * string and the typed-event paths. Each gated tool call the model makes is one round, and so is
+ * each approval round of a subagent the turn dispatched: exported so `gth_subagent`'s description
+ * states the bound it actually lives under.
  */
-const MAX_INTERRUPT_DRAIN_ROUNDS = 100;
+export const MAX_INTERRUPT_DRAIN_ROUNDS = 100;
 
 /**
  * [[EXT-203]] — the error a string-path turn ends with when its approval drain ran out of rounds
@@ -1317,47 +1321,74 @@ export class GthAgentRunner {
 
     debugLogObject('Runnable Config', this.runConfig);
 
-    this.warnIfSubagentsCannotBeHonored(configIn, command ?? options?.owningCommand);
-
     this.agent = this.agentFactory(this.statusUpdate, this.resolvers);
 
     // Initialize the agent
     debugLog('Initializing agent...');
     const agent = this.agent;
-    await runWithBackgroundCommands(this.backgroundCommands, () =>
-      agent.init(command, configIn, checkpointSaver, {
-        displayCommand: options?.displayCommand,
-      })
-    );
+    try {
+      await runWithBackgroundCommands(this.backgroundCommands, () =>
+        agent.init(command, configIn, checkpointSaver, {
+          displayCommand: options?.displayCommand,
+        })
+      );
+    } finally {
+      // After init, because the warning reads the offer the resolvers planned while building the
+      // tools and the names the agent actually bound. In a finally, because a user whose provider
+      // config is broken must still hear that their subagents were not offered: an init that threw
+      // bound nothing, so every entry is reported as not bound.
+      this.warnIfSubagentsCannotBeHonored(configIn, command ?? options?.owningCommand);
+    }
 
     debugLog('Agent initialization complete');
   }
 
   /**
-   * EXT-114 — `subagents` is configurable but not yet dispatched, and a run that declares them must
-   * say so rather than start with a quietly smaller toolset than the config describes.
+   * GS2-25 — cancel any subagent still parked or running: a turn has ended, or the thread is about
+   * to move. Fail-soft; a sweep that throws must never end the session or the turn.
+   */
+  private async sweepSubagents(): Promise<void> {
+    try {
+      await this.resolvers?.onTurnBoundary?.();
+    } catch (error) {
+      debugLogError('Subagent sweep', error);
+    }
+  }
+
+  /**
+   * GS2-25 — one warning for each declared `subagents` entry this run cannot offer, naming why.
+   * Silent when every entry is offered.
    *
-   * The `task` tool that spawned them belonged to the deepagents runtime, which is gone; the lean
-   * primitive that replaces it is GS2-25. Until then a declared subagent is inert. Keeping the key
-   * valid is deliberate — a config written for GS2-25 should not have to be un-written and
-   * re-written — but inert-and-silent is the failure this notice exists to prevent: the parent
+   * A declared subagent that is silently missing is the failure this exists to prevent: the parent
    * simply does the work itself, on the parent's model, and the only visible symptom is the bill.
    *
-   * Fires on EVERY run rather than only where a backend could once have honoured it, because there
-   * is no longer any run that can.
+   * The reasons come from the resolvers' own plan ({@link AgentResolvers.getSubagentOffer}), the
+   * same decision that built the tool, so a warning cannot disagree with what the model was given.
+   * Two cases the plan cannot see are added here, both as `not-bound`:
+   * - the resolvers planned nothing although entries are declared: they do not build the tool;
+   * - the tool was planned but is not among the names the agent bound, for example because
+   *   `allowedTools` leaves it out.
    */
   private warnIfSubagentsCannotBeHonored(config: GthConfig, command: GthCommand | undefined): void {
-    if (!config.subagents || config.subagents.length === 0) {
-      return;
-    }
+    const specs = config.subagents ?? [];
+    if (specs.length === 0) return;
     const scope = command ? `the ${command} command` : 'this run';
-    const names = config.subagents.map((spec) => spec.name).join(', ');
-    this.statusUpdate(
-      StatusLevel.WARNING,
-      `Config declares subagents (${names}), but no agent backend dispatches subagents yet, so ` +
-        `${scope} runs without them. See ` +
-        SUBAGENTS_DOCS_URL
-    );
+    const offer = this.resolvers?.getSubagentOffer?.();
+    const bound = this.agent?.getRegisteredToolNames?.() ?? [];
+    const refused: RefusedSubagent[] = offer
+      ? [
+          ...offer.refused,
+          ...(bound.includes(SUBAGENT_TOOL_NAME)
+            ? []
+            : offer.offered.map(({ spec }) => ({ spec, reason: 'not-bound' as const }))),
+        ]
+      : specs.map((spec) => ({ spec, reason: 'not-bound' as const }));
+    for (const entry of refused) {
+      this.statusUpdate(
+        StatusLevel.WARNING,
+        `${describeSubagentRefusal(entry, scope)} See ${SUBAGENTS_DOCS_URL}`
+      );
+    }
   }
 
   /**
@@ -1391,6 +1422,22 @@ export class GthAgentRunner {
     debugLog('Processing messages...');
     debugLogObject('Input Messages', messages);
 
+    // GS2-25 — the turn boundary, on both sides: a subagent left parked by the previous turn is
+    // cancelled before this one starts, and whatever this turn leaves parked is cancelled when it
+    // ends, however it ends. Here and not in `runTurn`, which the overflow retry re-enters.
+    await this.sweepSubagents();
+    try {
+      return await this.processMessagesTurn(messages);
+    } finally {
+      await this.sweepSubagents();
+    }
+  }
+
+  /** {@link processMessages} inside its turn-boundary sweeps. */
+  private async processMessagesTurn(messages: Message[]): Promise<string> {
+    if (!this.agent || !this.runConfig) {
+      throw new Error('AgentRunner not initialized. Call init() first.');
+    }
     const answer = await this.runTurn(messages, 0);
     // [[EXT-158]] — the STRING path's end-of-turn read. The typed-event path records this inside
     // the agent (`streamWithEvents`), because the AG-UI server drives that method with no runner at
@@ -3627,6 +3674,8 @@ export class GthAgentRunner {
     this.negotiation.noteUserMessages(humanMessageTexts(fromUser));
     debugLog('Processing messages (event stream)...');
     debugLogObject('Input Messages', messages);
+    // GS2-25 — the turn boundary; see processMessages. The closing sweep is in the finally below.
+    await this.sweepSubagents();
     this.turnsInFlight++;
     try {
       // [[TUI-C100]] — **a tool call that never produced a result is closed here, and nowhere
@@ -3746,6 +3795,7 @@ export class GthAgentRunner {
       // must mean "a site we missed".
       this.noteTermination(terminationReason('runner.events-abandoned', 'control', 'abandoned'));
       this.turnsInFlight--;
+      await this.sweepSubagents();
     }
   }
 
@@ -4225,6 +4275,9 @@ export class GthAgentRunner {
    * {@link resumeConversation}). Everything that is context of the thread being left goes with it.
    */
   private rotateThread(threadId?: string): void {
+    // GS2-25 — a subagent belongs to the thread that dispatched it. Fire and forget: this method is
+    // synchronous, the sweep is fail-soft, and nothing on the new thread can reach the old child.
+    void this.sweepSubagents();
     // [[EXT-29]] §5.1 — the negotiation goes with the thread, user messages included. The rater's
     // last-5 window is conversation context; leaving it behind a `/clear` would quote the user's
     // previous conversation into a rating made after they asked for it to be forgotten.

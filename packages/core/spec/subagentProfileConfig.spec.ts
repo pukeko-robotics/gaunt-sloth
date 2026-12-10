@@ -247,4 +247,23 @@ describe('GS2-25 — resolveSubagentProfileConfig', () => {
 
     expect(consoleUtils.displayInfo).not.toHaveBeenCalled();
   });
+
+  it('records the session load’s global and verbose for a subagent to inherit, and nothing else', async () => {
+    writeJson(projectProfile('reviewer'), { llm: { type: 'vertexai', model: 'child-model' } });
+    writeJson(resolve(projectRoot, '.gsloth.config.json'), {
+      llm: { type: 'vertexai', model: 'parent-model' },
+    });
+    const { initConfig, resolveSubagentProfileConfig, getSessionSubagentOverrides } =
+      await import('#src/config/loader.js');
+
+    await initConfig({ verbose: true, model: 'session-model' });
+    expect(getSessionSubagentOverrides()).toEqual({ verbose: true });
+
+    // A child resolution must not change what the next child inherits.
+    await resolveSubagentProfileConfig('reviewer', { verbose: false, global: false });
+    expect(getSessionSubagentOverrides()).toEqual({ verbose: true });
+
+    await initConfig({});
+    expect(getSessionSubagentOverrides()).toEqual({});
+  });
 });

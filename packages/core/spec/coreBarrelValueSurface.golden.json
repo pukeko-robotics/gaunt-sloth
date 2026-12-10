@@ -238,6 +238,10 @@
       "kind": "string"
     },
     {
+      "name": "SUBAGENT_TOOL_NAME",
+      "kind": "string"
+    },
+    {
       "name": "StatusLevel",
       "kind": "object"
     },
@@ -430,6 +434,10 @@
       "kind": "function"
     },
     {
+      "name": "getSessionSubagentOverrides",
+      "kind": "function"
+    },
+    {
       "name": "getShellDetachAfterMs",
       "kind": "function"
     },
@@ -515,6 +523,10 @@
     },
     {
       "name": "isShellToolEnabled",
+      "kind": "function"
+    },
+    {
+      "name": "isSubagentToolEnabled",
       "kind": "function"
     },
     {

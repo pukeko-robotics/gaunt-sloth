@@ -468,6 +468,13 @@ export abstract class GthAbstractAgent implements GthAgentInterface {
   private registeredToolNames: string[] = [];
 
   /**
+   * GS2-25 — the tool OBJECTS registered with the graph at the last {@link init}, after the
+   * allow-list, recorded at the same hook as {@link registeredToolNames}. Read through
+   * {@link getBoundTools}.
+   */
+  private registeredTools: readonly DescribableTool[] = [];
+
+  /**
    * EXT-70 §4.7.1 — what the connected MCP servers DECLARED about their own tools, captured from
    * the same registration hook as {@link registeredToolNames} and keyed by the registered tool
    * name. Read by `GthAgentRunner` as the `mcp` half of a `DeclaredToolAnnotationLookup`.
@@ -608,6 +615,7 @@ export abstract class GthAbstractAgent implements GthAgentInterface {
       .map((tool) => tool?.name)
       .filter((name): name is string => typeof name === 'string' && name.length > 0);
     this.registeredToolNames = [...names, ...(options.additionalToolNames ?? [])];
+    this.registeredTools = [...tools];
     // `additionalToolNames` are deliberately NOT consulted: they are names the graph builder
     // registers itself, with no tool object and therefore no declaration to read.
     this.declaredMcpToolAnnotations = collectDeclaredMcpToolAnnotations(tools);
@@ -622,6 +630,23 @@ export abstract class GthAbstractAgent implements GthAgentInterface {
    */
   getRegisteredToolNames(): string[] {
     return [...this.registeredToolNames];
+  }
+
+  /**
+   * GS2-25 — the tool objects registered with the graph at the last {@link init}, after the
+   * allow-list (empty before it). These are the very objects the approval gate's predicates were
+   * built for.
+   *
+   * **Why a subagent must run these and never rebuild its own.** A built-in tool is not a function
+   * of its name: each one is built from the config it is handed, so `read_file` carries that
+   * config's `aiignore`, the shell its credential scrub, a custom tool its command. The gate judges
+   * a child's call by name, on the parent's predicates and grants. A child that rebuilt its tools
+   * from its own profile could therefore run a different tool than the one the gate judged, and a
+   * read-class tool is never gated at all (ruling 6). Handing the child these objects makes what
+   * runs exactly what was judged, and a name the parent never bound cannot appear.
+   */
+  getBoundTools(): readonly DescribableTool[] {
+    return this.registeredTools;
   }
 
   /**

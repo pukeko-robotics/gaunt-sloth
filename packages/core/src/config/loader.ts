@@ -1268,7 +1268,31 @@ export const CONFLICTING_CONFIG_SOURCES_MESSAGE =
 export async function initConfig(
   commandLineConfigOverrides: CommandLineConfigOverrides
 ): Promise<GthConfig> {
+  sessionSubagentOverrides = pickSubagentOverrides(commandLineConfigOverrides);
   return loadConfig(commandLineConfigOverrides, SESSION_CONFIG_LOAD);
+}
+
+/** The overrides a subagent inherits from the session; see {@link getSessionSubagentOverrides}. */
+let sessionSubagentOverrides: CommandLineConfigOverrides = {};
+
+function pickSubagentOverrides(overrides: CommandLineConfigOverrides): CommandLineConfigOverrides {
+  const picked: CommandLineConfigOverrides = {};
+  if (overrides.global !== undefined) picked.global = overrides.global;
+  if (overrides.verbose !== undefined) picked.verbose = overrides.verbose;
+  return picked;
+}
+
+/**
+ * GS2-25 — the command-line overrides a subagent inherits from this session: `global` and
+ * `verbose`, as the last {@link initConfig} received them, and nothing else.
+ *
+ * Recorded by the session load only. {@link resolveSubagentProfileConfig} never writes it, so
+ * resolving a child profile cannot change what the next child inherits. It exists because the
+ * merged config does not carry the flags it was loaded under, and the code that builds the
+ * subagent tool sees only the merged config.
+ */
+export function getSessionSubagentOverrides(): CommandLineConfigOverrides {
+  return { ...sessionSubagentOverrides };
 }
 
 /**

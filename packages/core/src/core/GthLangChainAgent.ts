@@ -9,7 +9,13 @@ import {
   resolveSystemPromptNoteGates,
 } from '#src/config.js';
 import type { GthAdvertisedTool, GthAdvertisedTools } from '#src/core/types.js';
-import { GthAgentInitOptions, GthCommand, StatusLevel } from '#src/core/types.js';
+import {
+  GthAgentInitOptions,
+  GthCommand,
+  StatusLevel,
+  type ToolResolutionSession,
+} from '#src/core/types.js';
+import type { StructuredToolInterface } from '@langchain/core/tools';
 import { approvalSubjectForToolName } from '#src/core/approvals/mcpSubjects.js';
 import { GthAbstractAgent, isClientFulfilledTool } from '#src/core/GthAbstractAgent.js';
 import { debugLog, debugLogObject } from '#src/utils/debugUtils.js';
@@ -890,6 +896,9 @@ export function createContextGuardMiddleware(options: ContextGuardOptions) {
  * the graph in {@link init}.
  */
 export class GthLangChainAgent extends GthAbstractAgent {
+  /** GS2-25 — the checkpointer of the last {@link init}, lent to tools through the session. */
+  private checkpointer: BaseCheckpointSaver | undefined;
+
   async init(
     command: GthCommand | undefined,
     configIn: GthConfig,
@@ -940,9 +949,17 @@ export class GthLangChainAgent extends GthAbstractAgent {
 
     // Resolve tools via resolver or fall back to config tools only
     debugLog('Resolving tools...');
+    // GS2-25 — a tool acting for this session reads the final tool set and the checkpointer
+    // through these, lazily: neither exists yet while resolution runs.
+    this.checkpointer = checkpointer;
+    const session: ToolResolutionSession = {
+      boundTools: () => this.getBoundTools() as readonly StructuredToolInterface[],
+      mcpToolBindings: () => this.getMcpToolBindings(),
+      checkpointer: () => this.checkpointer,
+    };
     const resolvedTools =
       !toolsDisabled && this.resolvers?.resolveTools
-        ? await this.resolvers.resolveTools(this.config, command)
+        ? await this.resolvers.resolveTools(this.config, command, session)
         : [];
     debugLog(`Resolved tools loaded: ${resolvedTools.length}`);
     // EXT-211 — which server each MCP tool was loaded under, kept only for the tools resolved now.

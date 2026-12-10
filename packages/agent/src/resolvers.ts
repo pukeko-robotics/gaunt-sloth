@@ -15,6 +15,7 @@ import type {
   AgentResolvers,
   McpServerInstruction,
   McpConnectionFailure,
+  ToolResolutionSession,
 } from '@gaunt-sloth/core/core/types.js';
 import type { DynamicStructuredTool, StructuredToolInterface } from '@langchain/core/tools';
 import {
@@ -34,6 +35,21 @@ import { captureFetchErrors, type FetchErrorCapture } from '#src/mcp/fetchErrorC
 import { MultiServerMCPClient, type StreamableHTTPConnection } from '@langchain/mcp-adapters';
 import type { StatusLevel, StatusUpdateCallback } from '@gaunt-sloth/core/core/types.js';
 import { MCP_TOOL_NAME_PREFIX } from '@gaunt-sloth/core/constants.js';
+import { getSessionSubagentOverrides } from '@gaunt-sloth/core/config/loader.js';
+import {
+  planSubagentOffer,
+  type PlanSubagentOfferOptions,
+  type SubagentOffer,
+} from '@gaunt-sloth/core/core/subagentOffer.js';
+import type { GthSubagentToolSession } from '#src/modules/a2a/subagentTool.js';
+
+/** Seams for {@link createResolvers}. Production passes none. */
+export interface CreateResolversOptions {
+  /** How a subagent's profile is resolved. Defaults to core's side-effect-free resolver. */
+  resolveSubagentProfile?: PlanSubagentOfferOptions['resolveProfile'];
+  /** Where a subagent's status lines go. Defaults to dropping them. */
+  subagentStatusSink?: StatusUpdateCallback;
+}
 
 /**
  * Create a full set of resolvers for the GthLangChainAgent.
@@ -41,8 +57,11 @@ import { MCP_TOOL_NAME_PREFIX } from '@gaunt-sloth/core/constants.js';
  * Each call returns a fresh set of resolvers with their own MCP client
  * instance, avoiding shared module-level state and race conditions.
  */
-export function createResolvers(): AgentResolvers {
+export function createResolvers(options: CreateResolversOptions = {}): AgentResolvers {
   let mcpClientInstance: MultiServerMCPClient | null = null;
+  // GS2-25 — the subagent tool of the most recent resolution, and the offer it was built from.
+  let subagentSession: GthSubagentToolSession | undefined;
+  let subagentOffer: SubagentOffer | undefined;
   // EXT-32: per-server MCP discovery `instructions` captured during the most recent resolveTools.
   // Kept on the resolver so the composed system prompt (via getMcpServerInstructions) AND a future
   // MCP debug tab ([[TUI-C20]]) can read the SAME captured text without re-querying the servers.
@@ -66,7 +85,8 @@ export function createResolvers(): AgentResolvers {
 
   const resolveTools = async (
     config: GthConfig,
-    command?: GthCommand
+    command?: GthCommand,
+    session?: ToolResolutionSession
   ): Promise<StructuredToolInterface[]> => {
     const tools: StructuredToolInterface[] = [];
     // Each MCP tool, grouped under the configured server it was loaded for (EXT-211, step 2c).
@@ -205,6 +225,32 @@ export function createResolvers(): AgentResolvers {
     debugLog(`A2A tools loaded: ${a2aTools.length}`);
     tools.push(...a2aTools);
 
+    // 4. GS2-25 — `gth_subagent`, built here because this is where every command's tools are
+    // resolved (so it is offered on exactly the commands that get `gth_checklist`) and where the
+    // parent session is lent to the tools. The offer decided here is what the runner's per-entry
+    // warnings read back through getSubagentOffer.
+    const previous = subagentSession;
+    subagentSession = undefined;
+    subagentOffer = undefined;
+    await previous?.sweep();
+    if (session && (config.subagents?.length ?? 0) > 0) {
+      subagentOffer = await planSubagentOffer(config, command, {
+        overrides: getSessionSubagentOverrides(),
+        resolveProfile: options.resolveSubagentProfile,
+      });
+      if (subagentOffer && subagentOffer.offered.length > 0) {
+        const { GthSubagentToolSession } = await import('#src/modules/a2a/subagentTool.js');
+        subagentSession = new GthSubagentToolSession({
+          offered: subagentOffer.offered,
+          command,
+          overrides: getSessionSubagentOverrides(),
+          session,
+          statusSink: options.subagentStatusSink,
+        });
+        tools.push(subagentSession.tool);
+      }
+    }
+
     return tools;
   };
 
@@ -258,6 +304,10 @@ export function createResolvers(): AgentResolvers {
     getMcpServerInstructions,
     getMcpConnectionFailures,
     getMcpToolBindings,
+    getSubagentOffer: () => subagentOffer,
+    onTurnBoundary: async () => {
+      await subagentSession?.sweep();
+    },
   };
 }
 

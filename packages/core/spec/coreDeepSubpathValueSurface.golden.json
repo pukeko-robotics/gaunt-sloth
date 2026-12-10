@@ -130,6 +130,10 @@
           "kind": "string"
         },
         {
+          "name": "SUBAGENT_TOOL_NAME",
+          "kind": "string"
+        },
+        {
           "name": "TOKEN_BUDGET_FORMS",
           "kind": "string"
         },
@@ -199,6 +203,10 @@
         },
         {
           "name": "getRungToolDescriptionSuffix",
+          "kind": "function"
+        },
+        {
+          "name": "getSessionSubagentOverrides",
           "kind": "function"
         },
         {
@@ -279,6 +287,10 @@
         },
         {
           "name": "isShellToolEnabled",
+          "kind": "function"
+        },
+        {
+          "name": "isSubagentToolEnabled",
           "kind": "function"
         },
         {

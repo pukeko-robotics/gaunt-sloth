@@ -174,16 +174,26 @@ export const GH_READ_FILE_TOOL_NAME = 'gth_gh_read_file';
 export const GH_READ_FILE_DIFF_TOOL_NAME = 'gth_gh_read_file_diff';
 
 /**
+ * GS2-25 — the tool that dispatches a declared `subagents` entry. Built by the agent package's
+ * resolvers, which know the parent session it serves, and named here so the built-in loader can
+ * skip it and the runner can tell whether a session bound it.
+ */
+export const SUBAGENT_TOOL_NAME = 'gth_subagent';
+
+/**
  * Built-in tool names that are legitimate {@link GthConfig.builtInTools} entries but are NOT loaded
  * by `getBuiltInTools`, because the tool is constructed elsewhere: the dev/shell tools come from
- * `GthDevToolkit`, and {@link GH_READ_FILE_TOOL_NAME} and {@link GH_READ_FILE_DIFF_TOOL_NAME} are
- * built by the review module with the PR context bound in. Without the skip, configuring one of these prints
- * `Unknown built-in tool: <name>` on EVERY command's run — including the ones that never load it.
+ * `GthDevToolkit`, {@link GH_READ_FILE_TOOL_NAME} and {@link GH_READ_FILE_DIFF_TOOL_NAME} are
+ * built by the review module with the PR context bound in, and {@link SUBAGENT_TOOL_NAME} is built
+ * by the resolvers with the parent session bound in. Without the skip, configuring one of these
+ * prints `Unknown built-in tool: <name>` on EVERY command's run — including the ones that never
+ * load it.
  */
 export const EXTERNALLY_EMITTED_BUILT_IN_TOOL_NAMES: readonly string[] = [
   ...DEV_TOOL_NAMES,
   GH_READ_FILE_TOOL_NAME,
   GH_READ_FILE_DIFF_TOOL_NAME,
+  SUBAGENT_TOOL_NAME,
 ];
 
 /**
@@ -288,6 +298,23 @@ export function isGhReadFileToolEnabled(
     return true;
   }
   return isBuiltInToolEntryEnabled(registry[GH_READ_FILE_TOOL_NAME]);
+}
+
+/**
+ * GS2-25 — whether {@link SUBAGENT_TOOL_NAME} may be offered on this command. Declaring `subagents`
+ * is the opt-in (ruling 3), so absence from the registry means enabled, exactly as for
+ * {@link isGhReadFileToolEnabled}. Only an entry that is switched off disables it, which takes the
+ * object form: `{ "builtInTools": { "gth_subagent": false } }`, per command or at the root.
+ */
+export function isSubagentToolEnabled(
+  config: Pick<GthConfig, 'commands' | 'builtInTools'> | undefined,
+  command: GthCommand | undefined
+): boolean {
+  const registry = effectiveBuiltInToolsRegistry(config, command);
+  if (!Object.prototype.hasOwnProperty.call(registry, SUBAGENT_TOOL_NAME)) {
+    return true;
+  }
+  return isBuiltInToolEntryEnabled(registry[SUBAGENT_TOOL_NAME]);
 }
 
 /**

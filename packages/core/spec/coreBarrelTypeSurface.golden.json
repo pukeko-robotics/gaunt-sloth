@@ -592,6 +592,11 @@
       "arity": 0
     },
     {
+      "name": "OfferedSubagent",
+      "file": "core/subagentOffer.d.ts",
+      "arity": 0
+    },
+    {
       "name": "OpenHistoryStoreOptions",
       "file": "history/historyStore.d.ts",
       "arity": 0
@@ -697,6 +702,11 @@
       "arity": 0
     },
     {
+      "name": "RefusedSubagent",
+      "file": "core/subagentOffer.d.ts",
+      "arity": 0
+    },
+    {
       "name": "ResolvedApprovals",
       "file": "config/shell-policy.d.ts",
       "arity": 0
@@ -787,6 +797,11 @@
       "arity": 0
     },
     {
+      "name": "SubagentOffer",
+      "file": "core/subagentOffer.d.ts",
+      "arity": 0
+    },
+    {
       "name": "SubagentProfileConfig",
       "file": "config/loader.d.ts",
       "arity": 0
@@ -794,6 +809,11 @@
     {
       "name": "SubagentProfileSpec",
       "file": "config/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "SubagentRefusalReason",
+      "file": "core/subagentOffer.d.ts",
       "arity": 0
     },
     {
@@ -853,6 +873,11 @@
     },
     {
       "name": "ToolRejectScope",
+      "file": "core/types.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "ToolResolutionSession",
       "file": "core/types.d.ts",
       "arity": 0
     },

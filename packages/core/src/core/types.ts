@@ -7,6 +7,7 @@ import type { AutocompactController } from '#src/core/compactionThreshold.js';
 import type { RaterNegotiationRound, ShellSafetyVerdict } from '#src/core/shell/rater.js';
 import type { GthOutstandingWork } from '#src/core/outstandingWork.js';
 import type { GthRunRecapSource } from '#src/core/runRecap.js';
+import type { SubagentOffer } from '#src/core/subagentOffer.js';
 import type {
   GthFinishReasonObservation,
   GthTerminationReason,
@@ -1159,8 +1160,27 @@ export type GthAgentFactory = (
 
 export type ToolsResolver = (
   config: GthConfig,
-  command?: GthCommand
+  command?: GthCommand,
+  session?: ToolResolutionSession
 ) => Promise<StructuredToolInterface[]>;
+
+/**
+ * GS2-25 — what the agent being built lends the tools it is resolving: read access to its own
+ * final tool set and checkpointer. Every accessor is read when called, never at resolution time,
+ * because the tool set does not exist until resolution has finished and the allow-list has run.
+ *
+ * Only a tool that acts on behalf of the session needs it. `gth_subagent` does: its child must run
+ * the parent's own bound tool objects (ruling 6), and it reads the parent's checkpointer to tell a
+ * resumed call from a first one.
+ */
+export interface ToolResolutionSession {
+  /** The tool objects the agent bound at its last init, after the `allowedTools` filter. */
+  boundTools(): readonly StructuredToolInterface[];
+  /** The agent's MCP tool name to server map, for the tools it bound. */
+  mcpToolBindings(): McpToolBindings;
+  /** The checkpointer the agent's graph was built with, when one was given. */
+  checkpointer(): BaseCheckpointSaver | undefined;
+}
 export type ToolsCleanup = () => Promise<void>;
 
 export type MiddlewareResolver = (
@@ -1227,4 +1247,17 @@ export interface AgentResolvers {
    * resolves to the unresolved server, which fails closed.
    */
   getMcpToolBindings?(): McpToolBindings;
+  /**
+   * GS2-25 — which declared `subagents` the most recent {@link ToolsResolver} call offered through
+   * `gth_subagent`, and why each other one was not. `undefined` when that call planned nothing:
+   * no subagents declared, or resolvers that do not build the tool. The runner's per-entry warning
+   * reads this, so the warnings and the tool's presence come from one decision.
+   */
+  getSubagentOffer?(): SubagentOffer | undefined;
+  /**
+   * GS2-25 — a turn has ended or the conversation thread has moved (`/clear`, a thread reset, a
+   * resume). Resolvers that hold per-turn work, such as a subagent parked on an approval, cancel
+   * it here. Never throws; the runner does not await anything it could not recover from.
+   */
+  onTurnBoundary?(): Promise<void>;
 }

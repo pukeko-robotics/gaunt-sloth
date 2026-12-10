@@ -1,6 +1,14 @@
 export * from '#src/constants.js';
 export * from '#src/core/types.js';
 export { gthLeanAgentFactory } from '#src/core/gthLeanAgentFactory.js';
+// GS2-25 — the subagent offer, reachable from `AgentResolvers.getSubagentOffer`. Types only: the
+// planner and its messages are wired by the agent package and the runner, not by an embedder.
+export type {
+  OfferedSubagent,
+  RefusedSubagent,
+  SubagentOffer,
+  SubagentRefusalReason,
+} from '#src/core/subagentOffer.js';
 export * from '#src/core/compaction.js';
 // EXT-161 — the preventive compaction threshold and the window resolution behind it, re-exported as
 // TYPES only: both are reachable from `GthAgentInterface.autocompact`, so an embedder that names

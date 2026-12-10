@@ -787,10 +787,9 @@ export interface GthConfig {
    * GS2-33 — profile-backed subagents. Each entry names a subagent and the {@link
    * SubagentProfileSpec.profile named config profile} the CHILD resolves when the parent spawns it,
    * so a subagent can run under a different model/tools/prompt than the parent (a cheap profile for
-   * recall/search while the parent runs on a strong model). **Currently honored by nothing:** its
-   * only consumer was the deep (deepagents) backend, whose `task` tool gained one selectable
-   * subagent per entry, and that backend has been removed. The key is still accepted and warns on
-   * use; the lean backend's own subagent primitive lands in GS2-25.
+   * recall/search while the parent runs on a strong model). Declaring entries turns on the
+   * `gth_subagent` tool (GS2-25), which dispatches them; an entry the run cannot offer is named in a
+   * per-entry warning.
    */
   subagents?: SubagentProfileSpec[];
   /**
@@ -798,13 +797,13 @@ export interface GthConfig {
    * `/.well-known/agent-card.json`. Validated at load ({@link AgentCardConfig}); an invalid card is
    * a config error naming the field. When this profile is spawned as a subagent the card is its
    * identity; absent, one is synthesised from the parent's {@link SubagentProfileSpec} entry.
-   * **Not read by any backend yet:** subagent dispatch lands in GS2-25.
+   * The `gth_subagent` tool describes each subagent from it.
    */
   agentCard?: AgentCardConfig;
   /**
    * GS2-76 — `false` opts this profile out of being spawned as a subagent. Defaults to `true` when
    * absent, applied at the read site rather than in the defaults. Lives on the profile, not in
-   * {@link agentCard}. **Not honoured by any backend yet:** that is GS2-25.
+   * {@link agentCard}. Read from the profile's merged config, both when offering and when running.
    */
   availableAsSubagent?: boolean;
 }

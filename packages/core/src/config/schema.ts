@@ -1754,15 +1754,15 @@ export const rawGthConfigSchema = z.looseObject({
   // CHILD resolves when the parent spawns it, so a subagent can run under a different
   // model/tools/prompt than the parent. See {@link subagentSpecSchema}.
   //
-  // No backend dispatches subagents today — the `task` tool went with the deepagents runtime
-  // (EXT-114) and the lean primitive lands in GS2-25. The key is KEPT rather than retired so a
-  // config that already declares subagents keeps validating, and a run that declares them says so
-  // out loud (see `warnIfSubagentsCannotBeHonored`) instead of dropping them in silence.
+  // GS2-25 — declaring entries is the opt-in for the `gth_subagent` tool, which dispatches them.
+  // An entry the run cannot offer (profile missing, opted out, tool switched off or not bound) is
+  // named in a per-entry warning (see `warnIfSubagentsCannotBeHonored`) instead of dropped in
+  // silence.
   subagents: z.array(subagentSpecSchema).optional(),
   // GS2-76 — this config's identity as an A2A 1.0 AgentCard, kept whole (see
-  // {@link agentCardSchema}). Read off the CHILD profile's config when it is spawned as a subagent;
-  // absent, a card is synthesised from the parent's `subagents` entry. Nothing dispatches subagents
-  // yet (GS2-25), so today the key is validated and otherwise unread.
+  // {@link agentCardSchema}). Read off the CHILD profile's own layer when it is offered as a
+  // subagent, and used to describe it in the `gth_subagent` tool; absent, a card is synthesised
+  // from the parent's `subagents` entry.
   agentCard: agentCardSchema.optional(),
   // GS2-76 — `false` opts this profile out of being spawned as a subagent. DEFAULTS to `true`,
   // applied at the read site (`isAvailableAsSubagent` in the agent package), not in DEFAULT_CONFIG,
