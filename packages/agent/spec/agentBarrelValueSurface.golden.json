@@ -90,6 +90,10 @@
       "kind": "function"
     },
     {
+      "name": "fetchWithHeaders",
+      "kind": "function"
+    },
+    {
       "name": "getDefaultTools",
       "kind": "function"
     },
