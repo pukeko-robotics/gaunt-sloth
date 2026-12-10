@@ -6,17 +6,17 @@
  */
 import { DynamicStructuredTool } from '@langchain/core/tools';
 import { z } from 'zod';
-import { A2AClientWrapper } from '#src/modules/a2a/A2AClientWrapper.js';
+import { A2AClientWrapper, type A2AClientConfig } from '#src/modules/a2a/A2AClientWrapper.js';
 import { debugLog } from '@gaunt-sloth/core/utils/debugUtils.js';
 
 /**
  * Creates a LangChain tool for communicating with an A2A agent.
  * The tool will be named `a2a_agent_<agentId>`.
- * @param config - A2A agent configuration
+ * @param config - A2A agent configuration, with any `headers` already resolved to strings
  * @returns A DynamicStructuredTool for the agent
  * @experimental
  */
-export const createA2AAgentTool = (config: { agentId: string; agentUrl: string }) => {
+export const createA2AAgentTool = (config: A2AClientConfig) => {
   const client = new A2AClientWrapper(config);
 
   return new DynamicStructuredTool({

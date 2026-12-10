@@ -121,6 +121,44 @@ describe('config schema (GS2-1 B1)', () => {
       }
     });
 
+    it('GS2-125: a2aAgents headers accept a literal, fromEnv and fromCommand', () => {
+      const result = rawGthConfigSchema.safeParse({
+        a2aAgents: {
+          peer: {
+            agentId: 'peer',
+            agentUrl: 'http://127.0.0.1:8080',
+            headers: {
+              Authorization: { fromEnv: 'PEER_TOKEN' },
+              'X-Cmd': { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+              'X-Lit': 'literal',
+            },
+            extraKeyFromAJsConfig: true,
+          },
+        },
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it.each([
+      ['a misspelt reference key', { fromenv: 'PEER_TOKEN' }],
+      ['both reference keys', { fromEnv: 'A', fromCommand: ['b'] }],
+      ['an empty argv', { fromCommand: [] }],
+      ['a string command line', { fromCommand: 'secret-tool lookup' }],
+      ['a number', 42],
+    ])('GS2-125: a2aAgents headers refuse %s, naming the path', (_case, value) => {
+      const result = rawGthConfigSchema.safeParse({
+        a2aAgents: {
+          peer: { agentId: 'peer', agentUrl: 'http://x', headers: { Authorization: value } },
+        },
+      });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(formatConfigValidationError(result.error)).toContain(
+          'a2aAgents.peer.headers.Authorization'
+        );
+      }
+    });
+
     it('reports a top-level type mismatch with a (root)-free path', () => {
       const result = rawGthConfigSchema.safeParse({ streamOutput: 'yes' });
       expect(result.success).toBe(false);

@@ -218,6 +218,33 @@ file:
 
 Each agent becomes available as a tool named `a2a_agent_<agentId>` in `chat` and `code` commands.
 
+`headers` are sent on every request to the agent, including the agent-card fetch. Give a
+credential by reference rather than as a literal:
+
+```json
+{
+  "a2aAgents": {
+    "myAgent": {
+      "agentId": "my-agent-id",
+      "agentUrl": "https://agents.example.com/a2a",
+      "headers": {
+        "Authorization": { "fromEnv": "MY_AGENT_AUTHORIZATION" },
+        "X-Api-Key": { "fromCommand": ["secret-tool", "lookup", "service", "my-agent"] }
+      }
+    }
+  }
+}
+```
+
+- `{ "fromEnv": "NAME" }` reads the environment variable `NAME`.
+- `{ "fromCommand": ["program", "arg", ...] }` runs the program with those arguments, without a
+  shell and with a 10-second timeout, and uses its output with trailing whitespace trimmed.
+- A plain string is sent as is.
+
+The value is resolved when the session starts. An unset variable, a command that fails, times out
+or prints nothing, stops the session with an error naming the header and the reference, never the
+value. `gth config print` shows a reference as written and hides every literal header value.
+
 A complete working example, against a local time agent on Vertex AI — `writeOutputToFile: false`
 keeps an interactive experiment from writing every run out to a file:
 

@@ -27,8 +27,9 @@
  *   existing "must at least define llm.type" checks remain the authority on llm
  *   validity (and keep emitting their established messages).
  * - Runtime-object-bearing fields (`tools`, `middleware`, `mcpServers`,
- *   `a2aAgents`, `builtInToolsConfig`) are modelled permissively because JS/MJS
- *   `configure()` returns live instances/objects there.
+ *   `builtInToolsConfig`) are modelled permissively because JS/MJS
+ *   `configure()` returns live instances/objects there. `a2aAgents` entries are
+ *   loose objects: their known keys are typed and any others pass through.
  *
  * The exported {@link @gaunt-sloth/core!config/types.RawGthConfig | RawGthConfig}/{@link @gaunt-sloth/core!config/types.GthConfig | GthConfig} interfaces in `config.ts`
  * remain the public type surface; the `z.infer` here ({@link RawGthConfigInput})
@@ -1450,6 +1451,31 @@ export const evalToolCallArgsSchema = z.boolean({
 });
 
 /**
+ * GS2-125 — a secret given in config: a literal string, `{ fromEnv: "NAME" }`, or
+ * `{ fromCommand: ["program", ...args] }`. The reference objects are strict, so a misspelt key or
+ * an object naming both sources is refused rather than read as a literal. Resolved by
+ * `resolveSecretValue` in `config/secretRef.ts`, which also checks the shape at run time for
+ * JS/TS configs. Exported so every secret-bearing key (an `a2aAgents` header, the A2A server
+ * token, and later MCP headers under CFG-4) shares one definition.
+ */
+export const secretValueSchema = z.union([
+  z.string(),
+  z.strictObject({ fromEnv: z.string().min(1) }),
+  z.strictObject({ fromCommand: z.array(z.string()).min(1) }),
+]);
+
+/**
+ * One `a2aAgents` entry. Loose, so extra keys a JS/TS config carries pass through. `headers` are
+ * sent on every request to the agent, the card fetch included, and each value is a
+ * {@link secretValueSchema} because a header is how a credential is presented.
+ */
+const a2aAgentEntrySchema = z.looseObject({
+  agentId: z.string(),
+  agentUrl: z.string(),
+  headers: z.record(z.string(), secretValueSchema).optional(),
+});
+
+/**
  * Zod schema for the raw, on-disk Gaunt Sloth config. Loose at the top level so
  * unknown keys are preserved (warn-only via {@link findUnknownTopLevelKeys}).
  */
@@ -1650,7 +1676,7 @@ export const rawGthConfigSchema = z.looseObject({
   // the emitted JSON Schema states them too ({@link mcpServerNameSchema}).
   mcpServers: z.record(mcpServerNameSchema, z.unknown()).optional(),
   tls: tlsSchema.optional(),
-  a2aAgents: z.record(z.string(), z.unknown()).optional(),
+  a2aAgents: z.record(z.string(), a2aAgentEntrySchema).optional(),
   builtInToolsConfig: z.record(z.string(), z.unknown()).optional(),
   aiignore: z
     .object({

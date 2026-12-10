@@ -574,3 +574,60 @@ describe('utils/redactSecrets — GS2-71 hardening (M1: `;` as a param separator
     expect(bearer).not.toContain('tok123abcdef');
   });
 });
+
+// GS2-125 — secret references and `a2aAgents.<name>.headers`. A reference names where a secret
+// lives, so it serialises as itself; a literal header value is a secret by POSITION, whatever the
+// header is called; and a `fromEnv` reference's variable value is a literal to scrub everywhere.
+describe('utils/redactSecrets — GS2-125 secret references and a2aAgents headers', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  const config = {
+    a2aAgents: {
+      peer: {
+        agentId: 'peer',
+        agentUrl: 'http://127.0.0.1:8080',
+        headers: {
+          Authorization: { fromEnv: 'GS2_125_PEER_AUTH' },
+          'X-Gth-Auth': 'literal-header-secret-value',
+          'X-Cmd': { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+        },
+      },
+    },
+  };
+  // The variable name deliberately matches NO secret-env-name pattern (`_TOKEN`, `_KEY`, ...), so
+  // only the `fromEnv` reference can make its value a collected secret.
+  const env = { GS2_125_PEER_AUTH: 'env-referenced-secret-value' };
+
+  it('redactValue prints references as themselves and masks every literal header value', async () => {
+    const { redactValue, REDACTED } = await import('#src/utils/redactSecrets.js');
+    const out = redactValue(config, []) as typeof config;
+
+    expect(out.a2aAgents.peer.headers).toEqual({
+      Authorization: { fromEnv: 'GS2_125_PEER_AUTH' },
+      'X-Gth-Auth': REDACTED,
+      'X-Cmd': { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+    });
+    expect(out.a2aAgents.peer.agentUrl).toBe('http://127.0.0.1:8080');
+  });
+
+  it('redactValue masks the headers of a config nested inside a larger snapshot (crash report)', async () => {
+    const { redactValue, REDACTED } = await import('#src/utils/redactSecrets.js');
+    const out = redactValue({ kind: 'crash', config }, []) as { config: typeof config };
+    expect(out.config.a2aAgents.peer.headers['X-Gth-Auth']).toBe(REDACTED);
+  });
+
+  it('collectSecretValues collects literal header values and fromEnv-referenced values', async () => {
+    const { collectSecretValues, redactText } = await import('#src/utils/redactSecrets.js');
+    const secrets = collectSecretValues(config, env);
+
+    expect(secrets).toContain('literal-header-secret-value');
+    expect(secrets).toContain('env-referenced-secret-value');
+    // The reference itself is not a secret and is not collected.
+    expect(secrets).not.toContain('GS2_125_PEER_AUTH');
+
+    const transcript = 'sent env-referenced-secret-value and literal-header-secret-value';
+    expect(redactText(transcript, secrets)).toBe('sent <redacted> and <redacted>');
+  });
+});

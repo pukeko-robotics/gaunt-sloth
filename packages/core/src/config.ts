@@ -76,3 +76,15 @@ export type {
   GthRunRecapRung,
   RawConfigValidationResult,
 } from '#src/config/schema.js';
+
+/**
+ * GS2-125 — the secret-value types {@link A2AAgentConfig}'s `headers` use. Type-only: the
+ * resolver itself (`resolveSecretValue`, which runs commands) stays behind the
+ * `@gaunt-sloth/core/config/secretRef.js` deep path.
+ */
+export type {
+  FromCommandSecretReference,
+  FromEnvSecretReference,
+  SecretReference,
+  SecretValue,
+} from '#src/config/secretRef.js';

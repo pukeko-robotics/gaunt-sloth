@@ -15,6 +15,7 @@ import {
   displayWarning,
 } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { setExitCode } from '@gaunt-sloth/core/utils/systemUtils.js';
+import { isSecretReference } from '@gaunt-sloth/core/config/secretRef.js';
 
 /**
  * Config keys whose VALUES must never be printed. Matched case-insensitively against the key
@@ -23,6 +24,31 @@ import { setExitCode } from '@gaunt-sloth/core/utils/systemUtils.js';
  */
 const SECRET_KEY_RE = /(api[-_]?key|secret|token|password|passwd|authorization|bearer|credential)/i;
 const REDACTED = '***REDACTED***';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * GS2-125 — mask every LITERAL value of each `a2aAgents.<name>.headers` map, whatever the header
+ * is called: the map exists to carry a credential, and a name such as `X-Gth-Auth` matches no
+ * secret-key pattern. References are kept, to print as themselves.
+ */
+function redactA2aAgentHeaders(agents: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, entry] of Object.entries(agents)) {
+    if (isPlainObject(entry) && isPlainObject(entry.headers)) {
+      const headers: Record<string, unknown> = {};
+      for (const [header, value] of Object.entries(entry.headers)) {
+        headers[header] = isSecretReference(value) ? value : REDACTED;
+      }
+      out[name] = { ...entry, headers };
+    } else {
+      out[name] = entry;
+    }
+  }
+  return out;
+}
 
 /**
  * Produce a plain, printable, secret-free view of a fully-resolved `GthConfig`.
@@ -51,7 +77,14 @@ export function redactConfigForPrint(config: GthConfig): Record<string, unknown>
   let out: Record<string, unknown>;
   try {
     out = JSON.parse(
-      JSON.stringify(rest, (key, value) => (SECRET_KEY_RE.test(key) ? REDACTED : value))
+      JSON.stringify(rest, (key, value) => {
+        // GS2-125 — a secret reference (`{ fromEnv }` / `{ fromCommand }`) names where the secret
+        // lives, not the secret, so it prints as itself even under a secret-looking key.
+        if (isSecretReference(value)) return value;
+        if (SECRET_KEY_RE.test(key)) return REDACTED;
+        if (key === 'a2aAgents' && isPlainObject(value)) return redactA2aAgentHeaders(value);
+        return value;
+      })
     ) as Record<string, unknown>;
   } catch {
     out = {};

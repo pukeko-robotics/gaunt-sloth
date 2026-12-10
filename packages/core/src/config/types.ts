@@ -14,6 +14,25 @@ import type {
   GthOutputHeaderRung,
   GthRunRecapRung,
 } from '#src/config/schema.js';
+import type { SecretValue } from '#src/config/secretRef.js';
+
+/**
+ * One external agent reached over A2A. Becomes the tool `a2a_agent_<agentId>`.
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2AAgentConfig {
+  /** The agent's id; the tool is named after it. */
+  agentId: string;
+  /** The agent's base URL; the card is fetched from `<agentUrl>/.well-known/agent-card.json`. */
+  agentUrl: string;
+  /**
+   * HTTP headers sent on every request to the agent, the card fetch included. A value may be a
+   * literal or a reference (`{ fromEnv }` or `{ fromCommand }`), resolved once when the tool is
+   * built; the resolved value is never printed or written back into the config.
+   */
+  headers?: Record<string, SecretValue>;
+  [key: string]: unknown;
+}
 
 /**
  * GS2-43 — the seven configurable prompt segments. Each maps to a prompt file with a
@@ -503,7 +522,7 @@ export interface GthConfig {
    * @experimental This feature is experimental and may change.
    * @see {@link https://a2a-protocol.org/}
    */
-  a2aAgents?: Record<string, unknown>;
+  a2aAgents?: Record<string, A2AAgentConfig>;
   builtInToolsConfig?: BuiltInToolsConfig;
   aiignore?: {
     enabled?: boolean;

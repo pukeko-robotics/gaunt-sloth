@@ -26,6 +26,7 @@
  * Fail-safe throughout: on any internal error the functions redact MORE (return the marker), never
  * less — a redaction hiccup must never cause raw content to be emitted.
  */
+import { isSecretReference } from '#src/config/secretRef.js';
 
 /** The visible, greppable placeholder substituted for every redacted secret value. */
 export const REDACTED = '<redacted>';
@@ -60,6 +61,19 @@ const SECRET_KEY_RE = /(api[-_]?key|secret|token|password|passwd|authorization|b
 
 /** Field names that match {@link SECRET_KEY_RE} but must NOT be masked (they hold a var name). */
 const NON_SECRET_KEY_NAMES = new Set(['apikeyenvironmentvariable']);
+
+/**
+ * GS2-125 — true when `path` (the keys from the walk's root) ends at an `a2aAgents.<name>.headers`
+ * map. Header NAMES are arbitrary (`X-Gth-Auth` matches no secret-key pattern), and the map exists
+ * to carry a credential, so every LITERAL value in it is treated as a secret by POSITION rather
+ * than by name. Suffix-matched so a config nested inside a larger snapshot (the crash report) is
+ * covered too. A reference value (`{ fromEnv }` / `{ fromCommand }`) is not secret and prints as
+ * itself; see {@link isSecretReference}.
+ */
+export function isA2aAgentHeadersPath(path: readonly string[]): boolean {
+  const n = path.length;
+  return n >= 3 && path[n - 1] === 'headers' && path[n - 3] === 'a2aAgents';
+}
 
 /**
  * GS2-66 (residual 1) — building blocks for the `Authorization`-header VALUE grammar. GS2-54 bounded
@@ -202,25 +216,33 @@ export function collectSecretValues(
   // (b) walk the config for `apiKeyEnvironmentVariable` (→ read that env var's value) and inline
   //     secret-named field values.
   const seen = new WeakSet<object>();
-  const walk = (node: unknown, depth: number): void => {
+  const walk = (node: unknown, depth: number, path: string[]): void => {
     if (node === null || typeof node !== 'object' || depth > MAX_REDACT_DEPTH) return;
     if (seen.has(node as object)) return;
     seen.add(node as object);
     if (Array.isArray(node)) {
-      for (const item of node) walk(item, depth + 1);
+      for (const item of node) walk(item, depth + 1, path);
       return;
     }
+    // GS2-125 — a `{ fromEnv: "NAME" }` secret reference: the NAMED variable's value is a secret,
+    // exactly as for `apiKeyEnvironmentVariable`. (A `fromCommand` value cannot be collected
+    // without running the command, and the resolver never writes it back into the config.)
+    if (isSecretReference(node) && 'fromEnv' in node) add(env?.[node.fromEnv]);
+    const headersMap = isA2aAgentHeadersPath(path);
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
       if (key.toLowerCase() === 'apikeyenvironmentvariable' && typeof value === 'string') {
         add(env?.[value]); // resolve the NAMED env var's VALUE (the var name itself is not a secret)
-      } else if (SECRET_KEY_RE.test(key) && !NON_SECRET_KEY_NAMES.has(key.toLowerCase())) {
+      } else if (
+        headersMap ||
+        (SECRET_KEY_RE.test(key) && !NON_SECRET_KEY_NAMES.has(key.toLowerCase()))
+      ) {
         add(value);
       }
-      walk(value, depth + 1);
+      walk(value, depth + 1, [...path, key]);
     }
   };
   try {
-    walk(config, 0);
+    walk(config, 0, []);
   } catch {
     // fail safe: a hostile getter threw — we simply have fewer literals; patterns + structural
     // masking still cover the artifacts. Never rethrow (redaction must not break the dump).
@@ -263,7 +285,7 @@ export function redactText(text: string, secrets: readonly string[]): string {
  */
 export function redactValue(value: unknown, secrets: readonly string[]): unknown {
   const seen = new WeakSet<object>();
-  const walk = (node: unknown, depth: number): unknown => {
+  const walk = (node: unknown, depth: number, path: string[]): unknown => {
     if (typeof node === 'string') return redactText(node, secrets);
     if (typeof node === 'function')
       return `[Function: ${(node as { name?: string }).name || 'anonymous'}]`;
@@ -272,16 +294,24 @@ export function redactValue(value: unknown, secrets: readonly string[]): unknown
     if (seen.has(node as object)) return '[Circular]';
     if (depth > MAX_REDACT_DEPTH) return '[Truncated]';
     seen.add(node as object);
-    if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1));
+    if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1, path));
+    const headersMap = isA2aAgentHeadersPath(path);
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(node as Record<string, unknown>)) {
-      if (SECRET_KEY_RE.test(key) && !NON_SECRET_KEY_NAMES.has(key.toLowerCase())) {
+      if (isSecretReference(val)) {
+        // GS2-125 — a reference names where the secret lives, not the secret, so it prints as
+        // itself even under a secret-looking key (`Authorization: { fromEnv: "PEER_TOKEN" }`).
+        out[key] = walk(val, depth + 1, [...path, key]);
+      } else if (
+        headersMap ||
+        (SECRET_KEY_RE.test(key) && !NON_SECRET_KEY_NAMES.has(key.toLowerCase()))
+      ) {
         out[key] = REDACTED; // mask the value, keep the key — shape is part of the debug signal
       } else {
-        out[key] = walk(val, depth + 1);
+        out[key] = walk(val, depth + 1, [...path, key]);
       }
     }
     return out;
   };
-  return walk(value, 0);
+  return walk(value, 0, []);
 }

@@ -1,0 +1,213 @@
+/**
+ * GS2-125 — the shared secret-reference resolver. Commands are real child processes, run through
+ * `process.execPath` (never `sh`, `echo` or a `.cmd`) so every cell holds on the Windows matrix too.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const node = process.execPath;
+/** A value the failing-command specs print, to prove it never reaches the error. */
+const SENTINEL = 'gs2-125-sentinel-secret-value';
+/**
+ * A script expression that evaluates to {@link SENTINEL} without containing it, because the argv
+ * IS the reference and is rightly named in the error: the child reverses a reversed copy.
+ */
+const SENTINEL_EXPR = `${JSON.stringify([...SENTINEL].reverse().join(''))}.split("").reverse().join("")`;
+
+describe('GS2-125 — resolveSecretValue', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('returns a literal as given', async () => {
+    const { resolveSecretValue } = await import('#src/config/secretRef.js');
+    await expect(resolveSecretValue('literal-token', { label: 'x' })).resolves.toBe(
+      'literal-token'
+    );
+  });
+
+  describe('fromEnv', () => {
+    it('reads the named variable from the given environment', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const value = await resolveSecretValue(
+        { fromEnv: 'PEER_TOKEN' },
+        { label: 'a2aAgents.peer.headers.Authorization', env: { PEER_TOKEN: 'Bearer abc' } }
+      );
+      expect(value).toBe('Bearer abc');
+    });
+
+    it('defaults to process.env', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const name = 'GS2_125_SECRET_REF_SPEC_VAR';
+      process.env[name] = 'from-process-env';
+      try {
+        await expect(resolveSecretValue({ fromEnv: name }, { label: 'x' })).resolves.toBe(
+          'from-process-env'
+        );
+      } finally {
+        delete process.env[name];
+      }
+    });
+
+    it.each([
+      ['unset', {}],
+      ['empty', { PEER_TOKEN: '' }],
+    ])('fails naming the label and the variable when it is %s', async (_case, env) => {
+      const { resolveSecretValue, SecretReferenceError } = await import('#src/config/secretRef.js');
+      const result = resolveSecretValue(
+        { fromEnv: 'PEER_TOKEN' },
+        { label: 'a2aAgents.peer.headers.Authorization', env }
+      );
+      await expect(result).rejects.toBeInstanceOf(SecretReferenceError);
+      await expect(result).rejects.toThrow(
+        'a2aAgents.peer.headers.Authorization: fromEnv "PEER_TOKEN" is not set or is empty.'
+      );
+    });
+  });
+
+  describe('fromCommand', () => {
+    it('resolves to stdout with trailing whitespace trimmed, leading kept', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const value = await resolveSecretValue(
+        { fromCommand: [node, '-e', 'process.stdout.write("  tok en \\r\\n\\n\\t")'] },
+        { label: 'x' }
+      );
+      expect(value).toBe('  tok en');
+    });
+
+    it('runs with no shell: an argument a shell would expand arrives literally', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      // `$HOME` and `$(…)` expand under sh, `%PATH%` under cmd.exe, `*` globs under sh, and `;`
+      // would end the command. Through execFile each reaches the program byte for byte.
+      const shellBait = '$HOME %PATH% $(echo expanded) `echo expanded` * ; exit 7';
+      const value = await resolveSecretValue(
+        { fromCommand: [node, '-e', 'process.stdout.write(process.argv[1])', shellBait] },
+        { label: 'x' }
+      );
+      expect(value).toBe(shellBait);
+    });
+
+    it('does not inherit a pending stdin: a command reading stdin still finishes', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const value = await resolveSecretValue(
+        {
+          fromCommand: [
+            node,
+            '-e',
+            'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write("read:"+s.length))',
+          ],
+        },
+        { label: 'x', timeoutMs: 20_000 }
+      );
+      expect(value).toBe('read:0');
+    });
+
+    it('a non-zero exit fails naming the label, the argv and the code, never the output', async () => {
+      const { resolveSecretValue, SecretReferenceError } = await import('#src/config/secretRef.js');
+      const script = `process.stdout.write(${SENTINEL_EXPR});process.stderr.write(${SENTINEL_EXPR});process.exit(3)`;
+      const error = await resolveSecretValue(
+        { fromCommand: [node, '-e', script] },
+        { label: 'commands.api.a2a.token' }
+      ).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(SecretReferenceError);
+      const err = error as Error;
+      expect(err.message).toContain('commands.api.a2a.token: fromCommand [');
+      expect(err.message).toContain('exited with code 3');
+      expect(err.cause).toBeUndefined();
+      // Nothing reachable from the error carries the value: not the message, the stack, or any
+      // own property (Node's execFile error would have carried stdout and stderr).
+      const everything = JSON.stringify(
+        Object.fromEntries(
+          Object.getOwnPropertyNames(err).map((k) => [k, String(Reflect.get(err, k))])
+        )
+      );
+      expect(everything).not.toContain(SENTINEL);
+    });
+
+    it('empty output (after trimming) fails', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      await expect(
+        resolveSecretValue(
+          { fromCommand: [node, '-e', 'process.stdout.write(" \\n")'] },
+          { label: 'lbl' }
+        )
+      ).rejects.toThrow(/^lbl: fromCommand \[.*\] printed nothing to stdout\.$/);
+    });
+
+    it('the timeout fails naming the limit, never the output', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const script = `process.stdout.write(${SENTINEL_EXPR});setTimeout(()=>{},30000)`;
+      const error = await resolveSecretValue(
+        { fromCommand: [node, '-e', script] },
+        { label: 'lbl', timeoutMs: 500 }
+      ).then(
+        () => undefined,
+        (e: unknown) => e as Error
+      );
+      expect(error?.message).toMatch(/^lbl: fromCommand \[.*\] did not finish within 500 ms\.$/);
+      expect(error?.message).not.toContain(SENTINEL);
+    });
+
+    it('a program that does not exist fails naming the reference', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      await expect(
+        resolveSecretValue({ fromCommand: ['gs2-125-no-such-program-anywhere'] }, { label: 'lbl' })
+      ).rejects.toThrow(
+        'lbl: fromCommand ["gs2-125-no-such-program-anywhere"] could not be run (ENOENT).'
+      );
+    });
+  });
+
+  it('refuses a malformed value from a JS config without echoing it', async () => {
+    const { resolveSecretValue } = await import('#src/config/secretRef.js');
+    const malformed = { fromEnv: 'A', fromCommand: [SENTINEL] } as never;
+    const error = await resolveSecretValue(malformed, { label: 'lbl' }).then(
+      () => undefined,
+      (e: unknown) => e as Error
+    );
+    expect(error?.message).toMatch(/^lbl: expected a string/);
+    expect(error?.message).not.toContain(SENTINEL);
+  });
+
+  it('resolveSecretRecord resolves every entry under its own label', async () => {
+    const { resolveSecretRecord } = await import('#src/config/secretRef.js');
+    await expect(
+      resolveSecretRecord(
+        { Authorization: { fromEnv: 'T' }, 'X-Lit': 'lit' },
+        { labelPrefix: 'a2aAgents.peer.headers', env: { T: 'Bearer t' } }
+      )
+    ).resolves.toEqual({ Authorization: 'Bearer t', 'X-Lit': 'lit' });
+    await expect(
+      resolveSecretRecord({ 'X-Missing': { fromEnv: 'NOPE' } }, { labelPrefix: 'p', env: {} })
+    ).rejects.toThrow('p.X-Missing: fromEnv "NOPE" is not set or is empty.');
+  });
+});
+
+describe('GS2-125 — isSecretReference / describeSecretReference', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
+
+  it('recognises exactly the two reference shapes', async () => {
+    const { isSecretReference } = await import('#src/config/secretRef.js');
+    expect(isSecretReference({ fromEnv: 'A' })).toBe(true);
+    expect(isSecretReference({ fromCommand: ['a', 'b'] })).toBe(true);
+    expect(isSecretReference('literal')).toBe(false);
+    expect(isSecretReference({ fromEnv: 'A', extra: 1 })).toBe(false);
+    expect(isSecretReference({ fromCommand: 'a b' })).toBe(false);
+    expect(isSecretReference({ fromCommand: ['a', 1] })).toBe(false);
+    expect(isSecretReference(null)).toBe(false);
+    expect(isSecretReference([])).toBe(false);
+  });
+
+  it('describes a reference by itself and a literal without its value', async () => {
+    const { describeSecretReference } = await import('#src/config/secretRef.js');
+    expect(describeSecretReference({ fromEnv: 'A' })).toBe('fromEnv "A"');
+    expect(describeSecretReference({ fromCommand: ['secret-tool', 'lookup'] })).toBe(
+      'fromCommand ["secret-tool","lookup"]'
+    );
+    expect(describeSecretReference(SENTINEL)).toBe('a literal value');
+  });
+});

@@ -74,6 +74,41 @@ describe('configCommand', () => {
       expect(out.middleware).toBe('[1 middleware]');
     });
 
+    it('GS2-125: prints a secret reference as itself and masks every literal a2aAgents header', async () => {
+      const { redactConfigForPrint } = await import('#src/commands/configCommand.js');
+      const config = {
+        llm: {} as unknown as BaseChatModel,
+        a2aAgents: {
+          peer: {
+            agentId: 'peer',
+            agentUrl: 'http://127.0.0.1:8080',
+            headers: {
+              Authorization: { fromEnv: 'PEER_TOKEN' },
+              'X-Gth-Auth': 'literal-header-secret',
+              'X-Cmd': { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+            },
+          },
+        },
+        commands: { api: { token: { fromEnv: 'SERVER_TOKEN' } } },
+      } as unknown as GthConfig;
+
+      const out = redactConfigForPrint(config) as {
+        a2aAgents: Record<string, { agentUrl: string; headers: Record<string, unknown> }>;
+        commands: { api: { token: unknown } };
+      };
+
+      expect(out.a2aAgents.peer.headers).toEqual({
+        // A reference is not the secret, so it prints even under a secret-looking key.
+        Authorization: { fromEnv: 'PEER_TOKEN' },
+        // A header NAME matching no secret pattern still has its literal masked, by position.
+        'X-Gth-Auth': '***REDACTED***',
+        'X-Cmd': { fromCommand: ['secret-tool', 'lookup', 'service', 'gaunt-sloth'] },
+      });
+      expect(out.a2aAgents.peer.agentUrl).toBe('http://127.0.0.1:8080');
+      expect(out.commands.api.token).toEqual({ fromEnv: 'SERVER_TOKEN' });
+      expect(JSON.stringify(out)).not.toContain('literal-header-secret');
+    });
+
     it('does not mutate the input config', async () => {
       const { redactConfigForPrint } = await import('#src/commands/configCommand.js');
       const config = {

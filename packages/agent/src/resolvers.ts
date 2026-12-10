@@ -26,6 +26,7 @@ import {
 import { debugLog } from '@gaunt-sloth/core/utils/debugUtils.js';
 import { displayInfo, displayWarning } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { createA2AAgentTool } from '#src/tools/A2AAgentTool.js';
+import { resolveSecretRecord } from '@gaunt-sloth/core/config/secretRef.js';
 import { createMcpResourceTools } from '#src/tools/McpResourceTool.js';
 import { prepareMcpTools } from '#src/utils/mcpUtils.js';
 import { formatMcpConnectFailureMessage } from '#src/utils/mcpAuthError.js';
@@ -221,7 +222,7 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     }
 
     // 3. Get A2A tools
-    const a2aTools = getA2ATools(config);
+    const a2aTools = await getA2ATools(config);
     debugLog(`A2A tools loaded: ${a2aTools.length}`);
     tools.push(...a2aTools);
 
@@ -384,17 +385,34 @@ async function getMcpClient(
   }
 }
 
-function getA2ATools(config: GthConfig): StructuredToolInterface[] {
+/**
+ * Build one tool per `a2aAgents` entry.
+ *
+ * GS2-125 — an entry's `headers` are resolved here, once per tool resolution, through the shared
+ * secret resolver, and only the resolved COPY is handed to the client; the config object keeps the
+ * reference, so `gth config print` and `/debug-dump` never see a resolved value. A header that
+ * cannot be resolved (an unset `fromEnv`, a failing or silent `fromCommand`) THROWS, refusing the
+ * session with a message naming the entry and the reference, rather than warning and dropping the
+ * tool as an unreachable MCP server is: a missing credential is a configuration error the user must
+ * see, and an agent silently reached without its credential would only fail later, less clearly.
+ */
+async function getA2ATools(config: GthConfig): Promise<StructuredToolInterface[]> {
   debugLog('Setting up A2A tools...');
-  const a2aAgents = (config.a2aAgents || {}) as Record<
-    string,
-    { agentId: string; agentUrl: string }
-  >;
   const tools: StructuredToolInterface[] = [];
 
-  for (const [agentId, agentConfig] of Object.entries(a2aAgents)) {
-    debugLog(`Adding A2A agent tool: ${agentId}`);
-    tools.push(createA2AAgentTool(agentConfig));
+  for (const [key, agentConfig] of Object.entries(config.a2aAgents ?? {})) {
+    debugLog(`Adding A2A agent tool: ${key}`);
+    const { agentId, agentUrl, headers } = agentConfig;
+    const resolvedHeaders = headers
+      ? await resolveSecretRecord(headers, { labelPrefix: `a2aAgents.${key}.headers` })
+      : undefined;
+    tools.push(
+      createA2AAgentTool({
+        agentId,
+        agentUrl,
+        ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
+      })
+    );
   }
 
   return tools;

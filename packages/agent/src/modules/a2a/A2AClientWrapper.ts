@@ -31,6 +31,29 @@ export interface A2AClientConfig {
   agentId: string;
   /** URL endpoint for the A2A agent */
   agentUrl: string;
+  /**
+   * GS2-125 — HTTP headers sent on every request to the agent: the card fetch and every
+   * transport call. Already RESOLVED values (see `resolveSecretRecord` in core's
+   * `config/secretRef.ts`); the wrapper never logs them.
+   */
+  headers?: Record<string, string>;
+}
+
+/**
+ * GS2-125 — wrap `fetch` so every request carries `headers`. A configured header REPLACES a
+ * same-named header the SDK set, because the configured one is the user's explicit credential.
+ * Handles both a URL and a `Request` as the first argument.
+ */
+export function fetchWithHeaders(
+  headers: Record<string, string>,
+  fetchImpl: typeof fetch = fetch
+): typeof fetch {
+  return (input, init) => {
+    const merged = new Headers(input instanceof Request ? input.headers : undefined);
+    new Headers(init?.headers).forEach((value, name) => merged.set(name, value));
+    for (const [name, value] of Object.entries(headers)) merged.set(name, value);
+    return fetchImpl(input, { ...init, headers: merged });
+  };
 }
 
 /**
@@ -98,12 +121,21 @@ export class A2AClientWrapper {
     // synthesized interface `protocolVersion: '0.3'`, and the matching factory then instantiates
     // the v0.3 wire transport. A v1.0 agent is served by the native transports unchanged, so this
     // wrapper speaks to both.
+    //
+    // GS2-125 — configured headers reach the wire through ONE fetch wrapper handed to the card
+    // resolver and to both transport factories (which forward it to the v0.3 transports too), so
+    // the card fetch is authenticated as well as the calls. With no headers no `fetchImpl` is
+    // passed at all, leaving the SDK's own fetch path untouched.
+    const headers = config.headers ?? {};
+    const fetchOption =
+      Object.keys(headers).length > 0 ? { fetchImpl: fetchWithHeaders(headers) } : {};
+    const legacyCompat = { enabled: true };
     const factory = new ClientFactory(
       ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
-        cardResolver: new DefaultAgentCardResolver({ legacyCompat: { enabled: true } }),
+        cardResolver: new DefaultAgentCardResolver({ legacyCompat, ...fetchOption }),
         transports: [
-          new JsonRpcTransportFactory({ legacyCompat: { enabled: true } }),
-          new RestTransportFactory({ legacyCompat: { enabled: true } }),
+          new JsonRpcTransportFactory({ legacyCompat, ...fetchOption }),
+          new RestTransportFactory({ legacyCompat, ...fetchOption }),
         ],
       })
     );
