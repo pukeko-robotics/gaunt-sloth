@@ -1468,10 +1468,15 @@ export const secretValueSchema = z.union([
  * One `a2aAgents` entry. Loose, so extra keys a JS/TS config carries pass through. `headers` are
  * sent on every request to the agent, the card fetch included, and each value is a
  * {@link secretValueSchema} because a header is how a credential is presented.
+ *
+ * `agentId` and `agentUrl` are optional HERE because this schema validates each config layer on
+ * its own, before the layers merge: a project or child profile that overrides one field of an
+ * inherited entry (only its `headers`, say) is a valid layer. Their presence is checked on the
+ * MERGED config, where the tool is built (`getA2ATools` in the agent package).
  */
 const a2aAgentEntrySchema = z.looseObject({
-  agentId: z.string(),
-  agentUrl: z.string(),
+  agentId: z.string().optional(),
+  agentUrl: z.string().optional(),
   headers: z.record(z.string(), secretValueSchema).optional(),
 });
 

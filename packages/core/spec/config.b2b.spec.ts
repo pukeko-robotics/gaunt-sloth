@@ -200,6 +200,62 @@ describe('config B2b behavior changes', () => {
       const config = await initConfig({});
       expect(config.builtInTools).toEqual(['projectTool']);
     });
+
+    it('GS2-125: a project layer may override only the headers of an inherited a2aAgents entry', async () => {
+      setupGlobalAndProject(
+        { a2aAgents: { peer: { agentId: 'peer', agentUrl: 'https://prod.example/a2a' } } },
+        {
+          llm: { type: 'vertexai' },
+          a2aAgents: { peer: { headers: { Authorization: { fromEnv: 'PEER_AUTH' } } } },
+        }
+      );
+      const { initConfig } = await import('#src/config.js');
+      const config = await initConfig({});
+      expect(config.a2aAgents).toEqual({
+        peer: {
+          agentId: 'peer',
+          agentUrl: 'https://prod.example/a2a',
+          headers: { Authorization: { fromEnv: 'PEER_AUTH' } },
+        },
+      });
+      expect(consoleUtilsMock.displayError).not.toHaveBeenCalled();
+    });
+
+    it('GS2-125: a secret reference in a higher layer REPLACES one of the other kind, never merges with it', async () => {
+      setupGlobalAndProject(
+        {
+          a2aAgents: {
+            peer: {
+              agentId: 'peer',
+              agentUrl: 'https://prod.example/a2a',
+              headers: {
+                Authorization: { fromCommand: ['secret-tool', 'lookup', 'service', 'peer'] },
+                'X-Env-Then-Cmd': { fromEnv: 'GLOBAL_ONLY' },
+              },
+            },
+          },
+        },
+        {
+          llm: { type: 'vertexai' },
+          a2aAgents: {
+            peer: {
+              headers: {
+                Authorization: { fromEnv: 'CI_PEER_AUTH' },
+                'X-Env-Then-Cmd': { fromCommand: ['pass', 'show', 'peer'] },
+              },
+            },
+          },
+        }
+      );
+      const { initConfig } = await import('#src/config.js');
+      const config = await initConfig({});
+      // Exactly the project layer's reference: an object naming both sources would pass every
+      // layer's schema and be refused by the resolver at run time.
+      expect(config.a2aAgents?.peer.headers).toEqual({
+        Authorization: { fromEnv: 'CI_PEER_AUTH' },
+        'X-Env-Then-Cmd': { fromCommand: ['pass', 'show', 'peer'] },
+      });
+    });
   });
 
   /**

@@ -790,10 +790,6 @@
             }
           }
         },
-        "required": [
-          "agentId",
-          "agentUrl"
-        ],
         "additionalProperties": {}
       }
     },

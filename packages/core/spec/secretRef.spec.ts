@@ -3,6 +3,9 @@
  * `process.execPath` (never `sh`, `echo` or a `.cmd`) so every cell holds on the Windows matrix too.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const node = process.execPath;
 /** A value the failing-command specs print, to prove it never reaches the error. */
@@ -146,8 +149,55 @@ describe('GS2-125 — resolveSecretValue', () => {
         () => undefined,
         (e: unknown) => e as Error
       );
-      expect(error?.message).toMatch(/^lbl: fromCommand \[.*\] did not finish within 500 ms\.$/);
+      expect(error?.message).toMatch(
+        /^lbl: fromCommand \[.*\] timed out: it did not finish within 500 ms\.$/
+      );
       expect(error?.message).not.toContain(SENTINEL);
+    });
+
+    it('the timeout ends a command that ignores SIGTERM, at the deadline, and kills it', async () => {
+      const { resolveSecretValue } = await import('#src/config/secretRef.js');
+      const dir = mkdtempSync(join(tmpdir(), 'gs2-125-secretref-'));
+      const pidFile = join(dir, 'pid');
+      try {
+        // Traps SIGTERM, records its pid, and would print a value only after 4 s.
+        const script =
+          `process.on("SIGTERM",()=>{});require("node:fs").writeFileSync(process.argv[1],String(process.pid));` +
+          `setTimeout(()=>process.stdout.write("late-value"),4000)`;
+        const started = Date.now();
+        const error = await resolveSecretValue(
+          { fromCommand: [node, '-e', script, pidFile] },
+          { label: 'lbl', timeoutMs: 1500 }
+        ).then(
+          () => undefined,
+          (e: unknown) => e as Error
+        );
+        const elapsed = Date.now() - started;
+
+        expect(error?.message).toMatch(/timed out: it did not finish within 1500 ms\.$/);
+        // Settled by the deadline itself, not by the child's exit (which would be 4 s or more).
+        expect(elapsed).toBeLessThan(3500);
+        // And the child is gone: SIGKILL cannot be trapped.
+        const pid = Number(readFileSync(pidFile, 'utf8'));
+        await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 2000 });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('output over the size limit fails saying so, not that it could not run', async () => {
+      const { resolveSecretValue, SECRET_COMMAND_MAX_OUTPUT_BYTES } =
+        await import('#src/config/secretRef.js');
+      const error = await resolveSecretValue(
+        { fromCommand: [node, '-e', 'process.stdout.write("x".repeat(2*1024*1024))'] },
+        { label: 'lbl' }
+      ).then(
+        () => undefined,
+        (e: unknown) => e as Error
+      );
+      expect(error?.message).toMatch(
+        new RegExp(`printed more than ${SECRET_COMMAND_MAX_OUTPUT_BYTES} bytes and was stopped\\.$`)
+      );
     });
 
     it('a program that does not exist fails naming the reference', async () => {

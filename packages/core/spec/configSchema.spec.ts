@@ -139,6 +139,13 @@ describe('config schema (GS2-1 B1)', () => {
       expect(result.success).toBe(true);
     });
 
+    it('GS2-125: an a2aAgents entry in one layer may omit agentId and agentUrl (checked once merged)', () => {
+      const result = rawGthConfigSchema.safeParse({
+        a2aAgents: { peer: { headers: { Authorization: { fromEnv: 'PEER_TOKEN' } } } },
+      });
+      expect(result.success).toBe(true);
+    });
+
     it.each([
       ['a misspelt reference key', { fromenv: 'PEER_TOKEN' }],
       ['both reference keys', { fromEnv: 'A', fromCommand: ['b'] }],

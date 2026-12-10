@@ -27,6 +27,7 @@
  * process and filesystem access, so it cannot live here).
  */
 import { execFile } from 'node:child_process';
+import { env as systemEnv } from '#src/utils/systemUtils.js';
 
 /** Read the secret from the named environment variable. */
 export interface FromEnvSecretReference {
@@ -47,6 +48,9 @@ export type SecretValue = string | SecretReference;
 /** Default limit on how long a `fromCommand` may run before resolution fails. */
 export const DEFAULT_SECRET_COMMAND_TIMEOUT_MS = 10_000;
 
+/** The most a `fromCommand` may print before it is stopped and resolution fails (1 MiB). */
+export const SECRET_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024;
+
 /** Options for {@link resolveSecretValue}. */
 export interface ResolveSecretOptions {
   /**
@@ -54,7 +58,7 @@ export interface ResolveSecretOptions {
    * Every error names it, so a user can find the entry that failed.
    */
   label: string;
-  /** The environment `fromEnv` reads. Defaults to `process.env`. */
+  /** The environment `fromEnv` reads. Defaults to core's `systemUtils.env` (the process environment). */
   env?: Record<string, string | undefined>;
   /** Timeout for `fromCommand`, in milliseconds. Defaults to {@link DEFAULT_SECRET_COMMAND_TIMEOUT_MS}. */
   timeoutMs?: number;
@@ -114,48 +118,57 @@ function runSecretCommand(
 ): Promise<string> {
   const reference = describeSecretReference({ fromCommand: argv });
   return new Promise((resolvePromise, rejectPromise) => {
-    let child;
+    let settled = false;
+    let deadline: NodeJS.Timeout | undefined;
+    const fail = (why: string): void => {
+      if (settled) return;
+      settled = true;
+      if (deadline) clearTimeout(deadline);
+      rejectPromise(new SecretReferenceError(`${label}: ${reference} ${why}.`));
+    };
+    let child: ReturnType<typeof execFile>;
     try {
+      // No `timeout` option: execFile's timeout only sends `killSignal` and then waits for the
+      // child to exit and its stdio to close, so a command that ignores SIGTERM, or a grandchild
+      // holding stdout open, would run past it, and the error would blame the wrong cause. The
+      // deadline below settles the promise ITSELF at `timeoutMs` and then kills the child outright.
       child = execFile(
         argv[0],
         argv.slice(1),
         {
           shell: false,
-          timeout: timeoutMs,
           windowsHide: true,
           encoding: 'utf8',
-          maxBuffer: 1024 * 1024,
+          maxBuffer: SECRET_COMMAND_MAX_OUTPUT_BYTES,
         },
         (error, stdout) => {
+          if (settled) return;
           if (error) {
             // Build a fresh error from the fields that cannot carry the secret. See the module doc.
             const failure = error as NodeJS.ErrnoException & {
-              killed?: boolean;
               signal?: NodeJS.Signals | null;
               code?: number | string | null;
             };
-            let why: string;
-            if (failure.killed && failure.signal) {
-              why = `did not finish within ${timeoutMs} ms`;
-            } else if (typeof failure.code === 'number') {
-              why = `exited with code ${failure.code}`;
+            if (typeof failure.code === 'number') {
+              fail(`exited with code ${failure.code}`);
+            } else if (failure.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
+              fail(`printed more than ${SECRET_COMMAND_MAX_OUTPUT_BYTES} bytes and was stopped`);
             } else if (typeof failure.code === 'string') {
-              why = `could not be run (${failure.code})`;
+              fail(`could not be run (${failure.code})`);
             } else if (failure.signal) {
-              why = `was stopped by signal ${failure.signal}`;
+              fail(`was stopped by signal ${failure.signal}`);
             } else {
-              why = 'failed';
+              fail('failed');
             }
-            rejectPromise(new SecretReferenceError(`${label}: ${reference} ${why}.`));
             return;
           }
           const value = String(stdout).trimEnd();
           if (value.length === 0) {
-            rejectPromise(
-              new SecretReferenceError(`${label}: ${reference} printed nothing to stdout.`)
-            );
+            fail('printed nothing to stdout');
             return;
           }
+          settled = true;
+          if (deadline) clearTimeout(deadline);
           resolvePromise(value);
         }
       );
@@ -163,13 +176,13 @@ function runSecretCommand(
       // A synchronous spawn failure (for example an argv[0] containing a NUL byte). Its message
       // names only the argv, but it is rebuilt anyway so no error object from the child escapes.
       const code = (error as NodeJS.ErrnoException)?.code;
-      rejectPromise(
-        new SecretReferenceError(
-          `${label}: ${reference} could not be run${code ? ` (${code})` : ''}.`
-        )
-      );
+      fail(`could not be run${code ? ` (${code})` : ''}`);
       return;
     }
+    deadline = setTimeout(() => {
+      fail(`timed out: it did not finish within ${timeoutMs} ms`);
+      child.kill('SIGKILL');
+    }, timeoutMs);
     // Nothing is written to the child; close its stdin so a command that reads it does not wait.
     child.stdin?.end();
   });
@@ -179,7 +192,7 @@ function runSecretCommand(
  * Resolve a secret value to the string it stands for.
  *
  * - A literal string is returned as given.
- * - `{ fromEnv }` reads `options.env` (default `process.env`); an unset or empty variable fails.
+ * - `{ fromEnv }` reads `options.env` (default `systemUtils.env`); an unset or empty variable fails.
  * - `{ fromCommand }` runs the argv with no shell (`execFile`, so `$HOME`, `*` and `$(…)` reach
  *   the program literally) within `options.timeoutMs`. A non-zero exit, a signal, the timeout,
  *   or empty output after trimming trailing whitespace fails.
@@ -204,7 +217,7 @@ export async function resolveSecretValue(
     if (name.length === 0) {
       throw new SecretReferenceError(`${label}: fromEnv names no variable.`);
     }
-    const env = options.env ?? process.env;
+    const env = options.env ?? systemEnv;
     const resolved = env[name];
     if (resolved === undefined || resolved === '') {
       throw new SecretReferenceError(

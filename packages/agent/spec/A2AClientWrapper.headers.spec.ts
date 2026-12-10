@@ -18,7 +18,12 @@ import {
   type ExecutionEventBus,
   type RequestContext,
 } from '@a2a-js/sdk/server';
-import { UserBuilder, agentCardHandler, jsonRpcHandler } from '@a2a-js/sdk/server/express';
+import {
+  UserBuilder,
+  agentCardHandler,
+  jsonRpcHandler,
+  restHandler,
+} from '@a2a-js/sdk/server/express';
 
 /** STUB AgentExecutor: answers every message with a completed Task saying "pong". */
 class StubAgentExecutor implements AgentExecutor {
@@ -107,6 +112,41 @@ describe('GS2-125 — A2AClientWrapper sends configured headers on every request
       '/rpc',
       jsonRpcHandler({ requestHandler: handler, userBuilder: UserBuilder.noAuthentication })
     );
+
+    // A second agent under /rest-agent whose card advertises ONLY the HTTP+JSON binding, so the
+    // client has to take the REST transport.
+    const restCard = AgentCard.fromJSON({
+      name: 'header-probe-rest',
+      description: 'Records request headers over HTTP+JSON.',
+      version: '1.0.0',
+      supportedInterfaces: [
+        {
+          url: `${baseUrl}/rest-agent/rest`,
+          protocolBinding: 'HTTP+JSON',
+          protocolVersion: '1.0',
+        },
+      ],
+      capabilities: { streaming: false },
+      defaultInputModes: ['text/plain'],
+      defaultOutputModes: ['text/plain'],
+      skills: [{ id: 'probe', name: 'probe', description: 'probe', tags: ['probe'] }],
+    });
+    const restRequestHandler = new DefaultRequestHandler(
+      restCard,
+      new InMemoryTaskStore(),
+      new StubAgentExecutor()
+    );
+    app.use(
+      '/rest-agent/.well-known/agent-card.json',
+      agentCardHandler({ agentCardProvider: restRequestHandler })
+    );
+    app.use(
+      '/rest-agent/rest',
+      restHandler({
+        requestHandler: restRequestHandler,
+        userBuilder: UserBuilder.noAuthentication,
+      })
+    );
   });
 
   afterEach(async () => {
@@ -132,6 +172,25 @@ describe('GS2-125 — A2AClientWrapper sends configured headers on every request
         authorization: 'Bearer probe-token',
         custom: 'custom-value',
       });
+    }
+  });
+
+  it('carries the configured headers over the REST (HTTP+JSON) transport too', async () => {
+    const { A2AClientWrapper } = await import('#src/modules/a2a/A2AClientWrapper.js');
+    const wrapper = new A2AClientWrapper({
+      agentId: 'probe-rest',
+      agentUrl: `${baseUrl}/rest-agent`,
+      headers: { Authorization: 'Bearer probe-token' },
+    });
+
+    await expect(wrapper.sendMessage('ping')).resolves.toBe('pong');
+
+    const card = seen.filter((r) => r.path === '/rest-agent/.well-known/agent-card.json');
+    const rest = seen.filter((r) => r.path.startsWith('/rest-agent/rest'));
+    expect(card).toHaveLength(1);
+    expect(rest.length).toBeGreaterThan(0);
+    for (const request of [...card, ...rest]) {
+      expect(request.authorization).toBe('Bearer probe-token');
     }
   });
 

@@ -59,6 +59,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve, sep } from 'node:path';
 import { DEFAULT_CONFIG } from '#src/config/defaults.js';
+import { isSecretReference } from '#src/config/secretRef.js';
 import type {
   CommandLineConfigOverrides,
   ConsoleLevelInput,
@@ -2099,7 +2100,14 @@ function deepMerge<T extends Record<string, unknown>>(
     if (
       isMergeableObject(sourceValue) &&
       isMergeableObject(targetValue) &&
-      !REPLACE_WHOLE_OBJECT_FIELDS.has(fieldPath)
+      !REPLACE_WHOLE_OBJECT_FIELDS.has(fieldPath) &&
+      // GS2-125 — a secret reference (`{ fromEnv }` / `{ fromCommand }`) is one value, not a
+      // record of fields: a layer naming a reference REPLACES the one below it. Merged field-wise,
+      // a `fromCommand` overridden by a `fromEnv` would become an object naming both, which every
+      // layer's schema passes and the resolver refuses. Keyed on the value's shape rather than a
+      // path, so every secret-bearing key is covered (MCP headers under CFG-4 included).
+      !isSecretReference(sourceValue) &&
+      !isSecretReference(targetValue)
     ) {
       // Recursively merge nested PLAIN objects (an instance on either side falls through to the
       // override branch below, which hands the source value over untouched — CFG-71).

@@ -21,10 +21,16 @@ import type { SecretValue } from '#src/config/secretRef.js';
  * @experimental A2A support is experimental and may change.
  */
 export interface A2AAgentConfig {
-  /** The agent's id; the tool is named after it. */
-  agentId: string;
-  /** The agent's base URL; the card is fetched from `<agentUrl>/.well-known/agent-card.json`. */
-  agentUrl: string;
+  /**
+   * The agent's id; the tool is named after it. Optional in a single config layer (a layer may
+   * override one field of an inherited entry), required once the layers are merged.
+   */
+  agentId?: string;
+  /**
+   * The agent's base URL; the card is fetched from `<agentUrl>/.well-known/agent-card.json`.
+   * Optional in a single layer, required once the layers are merged.
+   */
+  agentUrl?: string;
   /**
    * HTTP headers sent on every request to the agent, the card fetch included. A value may be a
    * literal or a reference (`{ fromEnv }` or `{ fromCommand }`), resolved once when the tool is
