@@ -74,9 +74,10 @@ a developer machine. A file path carries no shell metacharacters, so with `-F` n
 message can reach a shell — and multi-paragraph bodies, quotes and trailers survive with no
 escaping.
 
-- **Create the message file with your file-write tool** — never `echo "..." > msg.txt` and never an
-  unquoted heredoc. Both put the identical prose back into a shell argument one layer up, which is
-  where this hazard silently returns.
+- **Create the message file with your file-write tool** — never `echo "..." > msg.txt` and never a
+  heredoc of any kind. Both put the identical prose back into a shell argument one layer up, which is
+  where this hazard silently returns: an unquoted heredoc substitutes like double quotes, and a
+  quoted one closes early at any line of the prose equal to its delimiter.
 - Messages are plain English: what changed and why. No code, no shell commands, no backticks, no
   markup.
 - The same applies to any long prose on a command line — prefer `gh pr create --body-file` and
