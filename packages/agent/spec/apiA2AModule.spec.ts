@@ -10,7 +10,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
+import { MemorySaver } from '@langchain/langgraph';
+import { GthAbstractAgent } from '@gaunt-sloth/core/core/GthAbstractAgent.js';
 import { Role, TaskState, type Message, type Task } from '@a2a-js/sdk';
 import {
   ClientFactory,
@@ -35,6 +37,12 @@ vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
   displayDebug: vi.fn(),
   defaultStatusCallback: vi.fn(),
 }));
+
+// A pass-through spy, so one cell can stand in for a bound address that is not loopback.
+vi.mock('#src/modules/serverAddress.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#src/modules/serverAddress.js')>();
+  return { ...actual, isLoopbackAddress: vi.fn(actual.isLoopbackAddress) };
+});
 
 const TOKEN = 'gs2-125-spec-bearer';
 
@@ -73,6 +81,12 @@ beforeEach(async () => {
   vi.resetAllMocks();
   const { clearSecretCache } = await import('@gaunt-sloth/core/config/secretRef.js');
   clearSecretCache();
+  // Reset leaves the spy returning undefined; give it the real check back.
+  const serverAddress = await import('#src/modules/serverAddress.js');
+  const actual = await vi.importActual<typeof import('#src/modules/serverAddress.js')>(
+    '#src/modules/serverAddress.js'
+  );
+  vi.mocked(serverAddress.isLoopbackAddress).mockImplementation(actual.isLoopbackAddress);
   workDir = realpathSync(mkdtempSync(join(tmpdir(), 'gs2-125-a2a-server-spec-')));
   priorInitCwd = process.env.INIT_CWD;
   process.env.INIT_CWD = workDir;
@@ -177,6 +191,39 @@ const jsonRpcBody = JSON.stringify({
   params: { message: { messageId: 'x', role: 'ROLE_USER', parts: [{ text: 'hi' }] } },
 });
 
+/** The v1.0 card. Without an `A2A-Version` header the server answers with the v0.3 card. */
+const fetchCard = (base: string) =>
+  fetch(`${base}/.well-known/agent-card.json`, { headers: { 'a2a-version': '1.0' } });
+
+/** The scheme a verify hook in these specs declares; the server refuses a verify hook without one. */
+const VERIFY_SCHEMES = {
+  caller: { apiKeySecurityScheme: { location: 'header', name: 'X-Caller' } },
+};
+
+/** A raw v0.3 JSON-RPC `message/send` (no `A2A-Version` header), as an ADK agent sends it. */
+async function legacyPost(base: string, authorization?: string) {
+  return fetch(`${base}/a2a/jsonrpc`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(authorization ? { authorization } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'message/send',
+      params: {
+        message: {
+          kind: 'message',
+          messageId: 'legacy-1',
+          role: 'user',
+          parts: [{ kind: 'text', text: 'hello from v0.3' }],
+        },
+      },
+    }),
+  });
+}
+
 /** A raw POST to one of the bindings, with or without an Authorization header. */
 async function rawPost(base: string, binding: 'jsonrpc' | 'rest', authorization?: string) {
   const url = binding === 'jsonrpc' ? `${base}/a2a/jsonrpc` : `${base}/a2a/rest/message:send`;
@@ -194,17 +241,30 @@ async function rawPost(base: string, binding: 'jsonrpc' | 'rest', authorization?
 describe('GS2-125 — gth api a2a: the card', () => {
   it('serves the card at the well-known path with the interfaces it actually bound', async () => {
     const base = await start(config(answering('hi')));
-    const card = await (await fetch(`${base}/.well-known/agent-card.json`)).json();
+    const card = await (await fetchCard(base)).json();
     expect(card.supportedInterfaces).toEqual([
-      expect.objectContaining({ url: `${base}/a2a/jsonrpc`, protocolBinding: 'JSONRPC' }),
-      expect.objectContaining({ url: `${base}/a2a/rest`, protocolBinding: 'HTTP+JSON' }),
+      { url: `${base}/a2a/jsonrpc`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' },
+      { url: `${base}/a2a/rest`, protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' },
+      { url: `${base}/a2a/jsonrpc`, protocolBinding: 'JSONRPC', protocolVersion: '0.3' },
+      { url: `${base}/a2a/rest`, protocolBinding: 'HTTP+JSON', protocolVersion: '0.3' },
     ]);
     expect(card.securitySchemes ?? {}).toEqual({});
   });
 
+  it('serves the v0.3 card to a request with no A2A-Version header, as an ADK caller sends', async () => {
+    const base = await start(config(answering('hi'), { token: TOKEN }));
+    const card = await (await fetch(`${base}/.well-known/agent-card.json`)).json();
+    // The v0.3 shape: one primary `url` and its transport, and the scheme in OpenAPI form.
+    expect(card.url).toBe(`${base}/a2a/jsonrpc`);
+    expect(card.preferredTransport).toBe('JSONRPC');
+    expect(card.securitySchemes.bearer).toEqual(
+      expect.objectContaining({ type: 'http', scheme: 'Bearer' })
+    );
+  });
+
   it('declares the bearer scheme when a token is set, and the card stays public', async () => {
     const base = await start(config(answering('hi'), { token: TOKEN }));
-    const response = await fetch(`${base}/.well-known/agent-card.json`);
+    const response = await fetchCard(base);
     expect(response.status).toBe(200);
     const card = await response.json();
     expect(card.securitySchemes).toEqual({
@@ -227,9 +287,11 @@ describe('GS2-125 — gth api a2a: the card', () => {
       skills: [{ id: 's', name: 's', description: 's', tags: ['t'] }],
     };
     const base = await start(cfg);
-    const card = await (await fetch(`${base}/.well-known/agent-card.json`)).json();
+    const card = await (await fetchCard(base)).json();
     expect(card.name).toBe('Configured');
     expect(card.supportedInterfaces.map((i: { url: string }) => i.url)).toEqual([
+      `${base}/a2a/jsonrpc`,
+      `${base}/a2a/rest`,
       `${base}/a2a/jsonrpc`,
       `${base}/a2a/rest`,
     ]);
@@ -273,6 +335,32 @@ describe('GS2-125 — gth api a2a: bearer token', () => {
       expect(model.calls).toHaveLength(0);
     });
   }
+
+  it('refuses the right token presented without the Bearer scheme', async () => {
+    const model = answering('never');
+    const base = await start(config(model, { token: TOKEN }));
+    expect((await rawPost(base, 'jsonrpc', TOKEN)).status).toBe(401);
+    expect((await rawPost(base, 'rest', `Token ${TOKEN}`)).status).toBe(401);
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it('refuses a token-less v0.3 request with 401, so the compat path is behind auth', async () => {
+    const model = answering('never');
+    const base = await start(config(model, { token: TOKEN }));
+    const response = await legacyPost(base);
+    expect(response.status).toBe(401);
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it('runs a v0.3 request that presents the token', async () => {
+    const base = await start(config(answering('v0.3 answer'), { token: TOKEN }));
+    const response = await legacyPost(base, `Bearer ${TOKEN}`);
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.error).toBeUndefined();
+    expect(body.result.status.state).toBe('completed');
+    expect(JSON.stringify(body.result.artifacts)).toContain('v0.3 answer');
+  });
 
   it('accepts the right token and runs the task', async () => {
     const base = await start(config(answering('authorised'), { token: TOKEN }));
@@ -323,7 +411,7 @@ describe('GS2-125 — gth api a2a: binding', () => {
     const server = await startA2AServer(cfg, 0, '0.0.0.0');
     servers.push(server);
     const port = (server.address() as { port: number }).port;
-    const card = await (await fetch(`http://127.0.0.1:${port}/.well-known/agent-card.json`)).json();
+    const card = await (await fetchCard(`http://127.0.0.1:${port}`)).json();
     expect(card.supportedInterfaces[0].url).toBe('http://agent.example/a2a/jsonrpc');
   });
 
@@ -338,13 +426,16 @@ describe('GS2-125 — gth api a2a: binding', () => {
 describe('GS2-125 — gth api a2a: verify and authorize hooks', () => {
   it("refuses a verifier's reject with 401, and a throw the same way", async () => {
     const model = answering('never');
-    const base = await start(config(model, { verify: () => null }));
+    const base = await start(
+      config(model, { verify: () => null, securitySchemes: VERIFY_SCHEMES })
+    );
     expect((await rawPost(base, 'jsonrpc')).status).toBe(401);
     const throwing = await start(
       config(model, {
         verify: () => {
           throw new Error('bad signature');
         },
+        securitySchemes: VERIFY_SCHEMES,
       })
     );
     expect((await rawPost(throwing, 'rest')).status).toBe(401);
@@ -356,7 +447,9 @@ describe('GS2-125 — gth api a2a: verify and authorize hooks', () => {
       request.headers['x-caller'] === 'alice' ? { principal: { id: 'alice', team: 'a' } } : null
     );
     const authorize = vi.fn(async () => true);
-    const base = await start(config(answering('for alice'), { verify, authorize }));
+    const base = await start(
+      config(answering('for alice'), { verify, authorize, securitySchemes: VERIFY_SCHEMES })
+    );
     const { fetchWithHeaders } = await import('#src/modules/a2a/A2AClientWrapper.js');
     const fetchImpl = fetchWithHeaders({ 'X-Caller': 'alice' });
     const factory = new ClientFactory(
@@ -397,6 +490,24 @@ describe('GS2-125 — gth api a2a: verify and authorize hooks', () => {
     expect(model.calls).toHaveLength(0);
   });
 
+  it('refuses to start a verify hook with no securitySchemes for the card to declare', async () => {
+    const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+    const cfg = config(answering('x'), { verify: () => ({ principal: { id: 'p' } }) });
+    await expect(startA2AServer(cfg, 0)).rejects.toThrow(
+      'commands.api.a2a.verify is set but commands.api.a2a.securitySchemes is not'
+    );
+  });
+
+  it('declares the configured schemes on the card when verify is set', async () => {
+    const base = await start(
+      config(answering('x'), { verify: () => null, securitySchemes: VERIFY_SCHEMES })
+    );
+    const card = await (await fetchCard(base)).json();
+    expect(card.securitySchemes).toEqual({
+      caller: { apiKeySecurityScheme: expect.objectContaining({ name: 'X-Caller' }) },
+    });
+  });
+
   it('treats an authorize result other than true as a deny', async () => {
     const base = await start(config(answering('never'), { authorize: async () => 'yes' }));
     expect((await rawPost(base, 'jsonrpc')).status).toBe(403);
@@ -427,5 +538,113 @@ describe('GS2-125 — gth api a2a: a call that needs approval', () => {
       .join('');
     expect(reason).toContain('write_file');
     expect(existsSync(target)).toBe(false);
+  });
+
+  it("deletes the caller's thread after the FAILED run, so the parked call cannot poison it", async () => {
+    const deleteThread = vi.spyOn(MemorySaver.prototype, 'deleteThread');
+    try {
+      const model = new ScriptedModel(
+        () =>
+          new AIMessage({
+            content: '',
+            tool_calls: [
+              {
+                name: 'write_file',
+                args: { path: join(workDir, 'x.txt'), content: 'x' },
+                id: 'call-write',
+              } satisfies ToolCall,
+            ],
+          })
+      );
+      const base = await start(config(model));
+      const task = await send(base, 'write it');
+      expect(task.status?.state).toBe(TaskState.TASK_STATE_FAILED);
+      expect(deleteThread).toHaveBeenCalledWith(
+        `a2a:anonymous:${encodeURIComponent(task.contextId)}`
+      );
+    } finally {
+      deleteThread.mockRestore();
+    }
+  });
+});
+
+describe('GS2-125 — gth api a2a: conversations are per caller', () => {
+  /** Send `text` as `caller` (the verify hook below reads X-Caller) in context `contextId`. */
+  async function sendAs(base: string, caller: string, text: string, contextId: string) {
+    const { fetchWithHeaders } = await import('#src/modules/a2a/A2AClientWrapper.js');
+    const fetchImpl = fetchWithHeaders({ 'X-Caller': caller });
+    const factory = new ClientFactory(
+      ClientFactoryOptions.createFrom(ClientFactoryOptions.default, {
+        cardResolver: new DefaultAgentCardResolver({ fetchImpl }),
+        transports: [new JsonRpcTransportFactory({ fetchImpl })],
+      })
+    );
+    const client = await factory.createFromUrl(`${base}/.well-known/agent-card.json`, '');
+    return (await client.sendMessage({
+      tenant: '',
+      message: { ...userMessage(text), contextId },
+      configuration: undefined,
+      metadata: undefined,
+    })) as Task;
+  }
+
+  const humanTexts = (messages: BaseMessage[]): string[] =>
+    messages
+      .filter((m) => m.getType() === 'human')
+      .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)));
+
+  it('keeps two callers apart on one contextId, and continues each caller own conversation', async () => {
+    const model = answering('ok');
+    const base = await start(
+      config(model, {
+        verify: (request: { headers: Record<string, unknown> }) =>
+          typeof request.headers['x-caller'] === 'string'
+            ? { principal: { id: request.headers['x-caller'] as string } }
+            : null,
+        securitySchemes: VERIFY_SCHEMES,
+      })
+    );
+    await sendAs(base, 'alice', 'alice first', 'shared');
+    await sendAs(base, 'bob', 'bob first', 'shared');
+    await sendAs(base, 'alice', 'alice second', 'shared');
+    expect(humanTexts(model.calls[1])).toEqual(['bob first']);
+    expect(humanTexts(model.calls[2])).toEqual(['alice first', 'alice second']);
+  });
+});
+
+describe('GS2-125 — gth api a2a: a refused start releases the agent', () => {
+  it('cleans the agent up when the port is taken', async () => {
+    const cleanup = vi.spyOn(GthAbstractAgent.prototype, 'cleanup');
+    const blocker = http.createServer();
+    await new Promise<void>((done) => blocker.listen(0, '127.0.0.1', done));
+    try {
+      const port = (blocker.address() as { port: number }).port;
+      const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+      await expect(startA2AServer(config(answering('x')), port)).rejects.toThrow(
+        'A2A server failed to listen'
+      );
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup.mockRestore();
+      await new Promise<void>((done) => blocker.close(() => done()));
+    }
+  });
+
+  it('refuses, closes and cleans up when the bound address turns out not to be loopback', async () => {
+    // `localhost` passes the check before binding by name. Here the check after binding is told
+    // the bound address is not loopback, standing in for a `localhost` that resolves elsewhere,
+    // which no portable test can arrange.
+    const serverAddress = await import('#src/modules/serverAddress.js');
+    vi.mocked(serverAddress.isLoopbackAddress).mockReturnValue(false);
+    const cleanup = vi.spyOn(GthAbstractAgent.prototype, 'cleanup');
+    try {
+      const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+      await expect(startA2AServer(config(answering('x')), 0, 'localhost')).rejects.toThrow(
+        'which is not a loopback address'
+      );
+      expect(cleanup).toHaveBeenCalledTimes(1);
+    } finally {
+      cleanup.mockRestore();
+    }
   });
 });

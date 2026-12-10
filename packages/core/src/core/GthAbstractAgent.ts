@@ -336,7 +336,7 @@ export abstract class GthAbstractAgent implements GthAgentInterface {
    * GS2-125 — {@link GthAgentInitOptions#answersApprovals} as the surface declared it, or
    * `undefined` to let {@link command} decide. Set by the backend's `init`.
    */
-  protected answersApprovalsOverride: boolean | undefined = undefined;
+  protected answersApprovalsOverride: true | undefined = undefined;
 
   /**
    * GS2-95 — the name of the command the USER typed, as the run header should say it. Set from

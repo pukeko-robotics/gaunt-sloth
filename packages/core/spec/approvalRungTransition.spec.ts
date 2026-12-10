@@ -424,6 +424,32 @@ describe('EXT-80 — a mid-session rung change decides the gate (real createAgen
         expect(parked.map((p) => p.name)).toEqual(['write_file']);
       }
     );
+
+    /**
+     * The option can only widen. Its type is `true`, so `false` does not compile; an untyped
+     * caller passing `false` anyway on a command that answers approvals keeps the full set.
+     */
+    it('cannot narrow a command that answers approvals: false is refused by the type and ignored at run time', async () => {
+      const { GthLangChainAgent } = await import('#src/core/GthLangChainAgent.js');
+      const agent = new GthLangChainAgent(vi.fn(), {
+        resolveTools: async () => makeTools(),
+        resolveMiddleware: async (m: unknown[] | undefined) => m ?? [],
+      } as never);
+      const config = {
+        ...BASE_CONFIG,
+        llm: new ScriptedToolCallingModel([
+          { name: 'write_file', args: { path: 'notes.md', content: 'hi' } },
+        ]),
+        approvals: 'manual',
+      } as unknown as GthConfig;
+      // @ts-expect-error -- `answersApprovals` accepts only `true`.
+      await agent.init('code', config, new MemorySaver(), { answersApprovals: false });
+
+      const parked = await runApiTurn(agent, 'code-answers-false');
+
+      expect(ran).toEqual([]);
+      expect(parked.map((p) => p.name)).toEqual(['write_file']);
+    });
   });
 
   /**

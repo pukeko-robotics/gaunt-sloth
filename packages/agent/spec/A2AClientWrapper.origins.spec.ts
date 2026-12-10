@@ -204,6 +204,15 @@ describe('GS2-125 — redirects are held to the same rule', () => {
     expect(target.seen).toHaveLength(0);
   });
 
+  it('refuses a redirect to a scheme other than http or https', async () => {
+    const origin = await redirecting(302, () => 'data:text/plain,forged', 0);
+    const { fetchWithHeaders } = await import('#src/modules/a2a/A2AClientWrapper.js');
+    const send = fetchWithHeaders({ 'X-Api-Key': 'k' });
+    await expect(send(`http://127.0.0.1:${origin.port}/start`)).rejects.toThrow(
+      'to a data: URL: only http and https redirects are followed'
+    );
+  });
+
   it('follows a hop to a listed origin with the headers', async () => {
     const target = await recorder(ok);
     const origin = await redirecting(308, (p) => `http://localhost:${p}/landed`, target.port);

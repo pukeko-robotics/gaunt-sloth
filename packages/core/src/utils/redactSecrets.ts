@@ -26,7 +26,7 @@
  * Fail-safe throughout: on any internal error the functions redact MORE (return the marker), never
  * less — a redaction hiccup must never cause raw content to be emitted.
  */
-import { isSecretReference } from '#src/config/secretRef.js';
+import { cachedSecretValues, isSecretReference } from '#src/config/secretRef.js';
 
 /** The visible, greppable placeholder substituted for every redacted secret value. */
 export const REDACTED = '<redacted>';
@@ -213,6 +213,10 @@ export function collectSecretValues(
     // ignore — a broken env object is not fatal to redaction.
   }
 
+  // GS2-125 — every `fromCommand` secret resolved in this process (a2a headers, the A2A server
+  // token), read from the resolver's cache; running a command here is never an option.
+  for (const value of cachedSecretValues()) add(value);
+
   // (b) walk the config for `apiKeyEnvironmentVariable` (→ read that env var's value) and inline
   //     secret-named field values.
   const seen = new WeakSet<object>();
@@ -225,8 +229,8 @@ export function collectSecretValues(
       return;
     }
     // GS2-125 — a `{ fromEnv: "NAME" }` secret reference: the NAMED variable's value is a secret,
-    // exactly as for `apiKeyEnvironmentVariable`. (A `fromCommand` value cannot be collected
-    // without running the command, and the resolver never writes it back into the config.)
+    // exactly as for `apiKeyEnvironmentVariable`. A `fromCommand` value is never written back into
+    // the config; the ones this process resolved are added from the resolver's cache below.
     if (isSecretReference(node) && 'fromEnv' in node) add(env?.[node.fromEnv]);
     const headersMap = isA2aAgentHeadersPath(path);
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {

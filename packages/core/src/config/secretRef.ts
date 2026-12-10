@@ -264,9 +264,14 @@ export async function resolveSecretValue(
   commandSecretCache.set(key, pending);
   // A failure is not remembered: the next caller runs the command again, so a keyring that was
   // locked a moment ago, or a prompt the user dismissed, gets another chance.
-  pending.catch(() => {
-    if (commandSecretCache.get(key) === pending) commandSecretCache.delete(key);
-  });
+  pending.then(
+    (resolved) => {
+      if (commandSecretCache.get(key) === pending) resolvedCommandSecrets.set(key, resolved);
+    },
+    () => {
+      if (commandSecretCache.get(key) === pending) commandSecretCache.delete(key);
+    }
+  );
   return pending;
 }
 
@@ -286,12 +291,25 @@ export async function resolveSecretValue(
  */
 const commandSecretCache = new Map<string, Promise<string>>();
 
+/** The settled values of {@link commandSecretCache}, for the dump redactor. Same keys. */
+const resolvedCommandSecrets = new Map<string, string>();
+
 /**
  * Forget every cached `fromCommand` result. For tests, and for an embedder that knows a secret
  * was rotated; nothing in gaunt-sloth calls it.
  */
 export function clearSecretCache(): void {
   commandSecretCache.clear();
+  resolvedCommandSecrets.clear();
+}
+
+/**
+ * Every `fromCommand` value this process has resolved and still caches. The dump redactor
+ * (`collectSecretValues`) scrubs them: a value that came from a command appears nowhere in the
+ * config, so without this a dump could carry it verbatim.
+ */
+export function cachedSecretValues(): string[] {
+  return [...resolvedCommandSecrets.values()];
 }
 
 /**

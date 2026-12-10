@@ -116,8 +116,9 @@ export interface A2AServerConfig {
    */
   token?: SecretValue;
   /**
-   * A custom verifier, from a JS/TS config only. Mutually exclusive with {@link token}. Declare
-   * what it checks in {@link securitySchemes} so the card tells callers how to authenticate.
+   * A custom verifier, from a JS/TS config only. Mutually exclusive with {@link token}. Requires
+   * {@link securitySchemes}: the server refuses to start without them, because the card would
+   * otherwise declare no authentication while the server enforces some.
    */
   verify?: A2AVerifyHook;
   /** A request-level authorization hook, from a JS/TS config only. */

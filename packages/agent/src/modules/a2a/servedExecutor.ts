@@ -12,17 +12,26 @@
  *
  * ## Contexts and threads
  *
- * An A2A `contextId` is a conversation, so each one maps to one checkpoint thread of the agent's
- * saver (`a2a:<contextId>`), and a second message in the same context continues it. At most
- * {@link DEFAULT_MAX_CONTEXTS} contexts are kept; past that, the least recently used one is
- * dropped and its thread deleted, so a long-running server does not hold every conversation it was
- * ever sent. The SDK's `InMemoryTaskStore` that sits beside this executor keeps task records
+ * An A2A conversation is a `contextId` **as one caller uses it**, so each (principal, contextId)
+ * pair maps to one checkpoint thread of the agent's saver (see {@link servedThreadId}), and a
+ * second message from the same caller in the same context continues it. The `contextId` is chosen
+ * by the caller, so keying on it alone would let two callers who both pick `"default"` read each
+ * other's history; the principal is the authenticated caller's id (`anonymous` without auth).
+ *
+ * At most {@link DEFAULT_MAX_CONTEXTS} conversations are kept; past that, the least recently used
+ * one is dropped and its thread deleted, so a long-running server does not hold every conversation
+ * it was ever sent. The SDK's `InMemoryTaskStore` that sits beside this executor keeps task records
  * without a bound; that is the SDK's store and is left as it is for now.
  *
  * ## One run at a time
  *
  * The served agent is one `GthLangChainAgent`, and runs go through it one after another, in the
  * order they arrive. A task cancelled while it waits never starts.
+ *
+ * **Open, for GS2-125's thread-mapping work in Task 3 (and GS2-127's per-principal limits):** the
+ * eviction cap and the queue are shared by every caller. One caller opening many contexts evicts
+ * everyone's oldest conversations, and one long task delays every caller's next one. Neither is
+ * per principal yet.
  *
  * ## A call that needs approval (Task 2: fail closed)
  *
@@ -53,8 +62,15 @@ import { messageText, readText, textPart } from '#src/modules/a2a/parts.js';
 /** How many conversations the served executor keeps before dropping the least recently used. */
 export const DEFAULT_MAX_CONTEXTS = 100;
 
-/** The checkpoint thread an A2A context runs on. */
-export const servedThreadId = (contextId: string): string => `a2a:${contextId}`;
+/**
+ * The checkpoint thread one caller's A2A context runs on. Both parts are URI-encoded, so no
+ * choice of either can produce another pair's thread id.
+ */
+export const servedThreadId = (principal: string, contextId: string): string =>
+  `a2a:${encodeURIComponent(principal)}:${encodeURIComponent(contextId)}`;
+
+/** The principal id the SDK's call context carries: the `UserBuilder` sets it from the caller. */
+const principalOf = (ctx: RequestContext): string => ctx.context?.user?.userName || 'anonymous';
 
 /** What the served executor needs: the built agent and the saver it was built with. */
 export interface GthServedExecutorOptions {
@@ -83,8 +99,8 @@ export class GthServedExecutor implements AgentExecutor {
   private readonly checkpointer: BaseCheckpointSaver;
   private readonly recursionLimit: number | undefined;
   private readonly maxContexts: number;
-  /** Contexts in least-recently-used order (a `Map` keeps insertion order). */
-  private readonly contexts = new Map<string, true>();
+  /** Conversation threads in least-recently-used order (a `Map` keeps insertion order). */
+  private readonly threads = new Map<string, true>();
   private readonly runs = new Map<string, QueuedRun>();
   private queue: Promise<void> = Promise.resolve();
 
@@ -161,10 +177,11 @@ export class GthServedExecutor implements AgentExecutor {
         })
       );
 
-    await this.touchContext(contextId);
+    const threadId = servedThreadId(principalOf(ctx), contextId);
+    await this.touchThread(threadId);
     const runConfig = {
       ...getNewRunnableConfig(this.recursionLimit),
-      configurable: { thread_id: servedThreadId(contextId) },
+      configurable: { thread_id: threadId },
     };
     status(TaskState.TASK_STATE_WORKING);
     const stream = this.agent.streamWithEvents(
@@ -180,8 +197,10 @@ export class GthServedExecutor implements AgentExecutor {
 
     const pending = await this.agent.getPendingToolInterrupts(runConfig);
     if (pending.length > 0) {
-      await this.dropContext(contextId);
-      const calls = pending.map((p) => p.name).join(', ');
+      await this.dropThread(threadId);
+      const calls = pending
+        .map((p) => (p.origin ? `${p.name} (from subagent ${p.origin.name})` : p.name))
+        .join(', ');
       // The SDK turns the throw into FAILED, carrying the message.
       throw new Error(
         `The agent asked to run ${calls}, which needs approval, and this server does not grant ` +
@@ -211,18 +230,18 @@ export class GthServedExecutor implements AgentExecutor {
     status(TaskState.TASK_STATE_COMPLETED);
   }
 
-  /** Mark `contextId` most recently used, dropping the oldest context past the cap. */
-  private async touchContext(contextId: string): Promise<void> {
-    this.contexts.delete(contextId);
-    this.contexts.set(contextId, true);
-    while (this.contexts.size > this.maxContexts) {
-      const oldest = this.contexts.keys().next().value as string;
-      await this.dropContext(oldest);
+  /** Mark `threadId` most recently used, dropping the oldest conversation past the cap. */
+  private async touchThread(threadId: string): Promise<void> {
+    this.threads.delete(threadId);
+    this.threads.set(threadId, true);
+    while (this.threads.size > this.maxContexts) {
+      const oldest = this.threads.keys().next().value as string;
+      await this.dropThread(oldest);
     }
   }
 
-  private async dropContext(contextId: string): Promise<void> {
-    this.contexts.delete(contextId);
-    await this.checkpointer.deleteThread(servedThreadId(contextId));
+  private async dropThread(threadId: string): Promise<void> {
+    this.threads.delete(threadId);
+    await this.checkpointer.deleteThread(threadId);
   }
 }

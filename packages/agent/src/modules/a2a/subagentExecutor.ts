@@ -129,6 +129,13 @@ export interface SubagentParent {
   boundTools(): readonly StructuredToolInterface[];
   /** The parent's MCP tool name to server map, from its resolvers. */
   mcpToolBindings(): McpToolBindings;
+  /**
+   * GS2-125 — whether the parent was built with `answersApprovals` (the A2A server's agent is).
+   * The command alone does not carry it: a served run's command is `api`, which answers no
+   * approvals, so a child built from the command would run its writes unprompted. Read per
+   * dispatch. Absent reads as not set.
+   */
+  answersApprovals?(): boolean;
 }
 
 export interface GthSubagentExecutorOptions {
@@ -448,7 +455,13 @@ export class GthSubagentExecutor implements AgentExecutor {
       finished: false,
     };
     this.runs.set(taskId, run);
-    await agent.init(parent.command, childConfig as GthConfig, new MemorySaver());
+    // The parent's interrupt posture as well as its command (see `SubagentParent.answersApprovals`).
+    await agent.init(
+      parent.command,
+      childConfig as GthConfig,
+      new MemorySaver(),
+      parent.answersApprovals?.() === true ? { answersApprovals: true } : undefined
+    );
     return run;
   }
 

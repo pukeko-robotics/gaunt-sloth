@@ -940,8 +940,15 @@ export interface GthAgentInitOptions {
    * Setting it `true` wires the full interrupt set: every bound tool any rung could gate. Setting it
    * on a surface that does NOT drain interrupts parks those calls forever, so the AG-UI server
    * never passes it.
+   *
+   * **It can only widen.** The type is `true`, not `boolean`, so no caller can declare that a
+   * command which answers approvals (`chat`, `code`) does not, and shrink its interrupt set to the
+   * shell. A value that is not `true` at run time (an untyped caller) is treated as omitted.
+   *
+   * A `gth_subagent` child inherits it: the child's tool calls are lifted to this agent's graph,
+   * so a child built without it would run unprompted what this agent would have stopped.
    */
-  answersApprovals?: boolean;
+  answersApprovals?: true;
 }
 
 export interface GthAgentInterface {
@@ -1224,6 +1231,12 @@ export interface ToolResolutionSession {
   mcpToolBindings(): McpToolBindings;
   /** The checkpointer the agent's graph was built with, when one was given. */
   checkpointer(): BaseCheckpointSaver | undefined;
+  /**
+   * GS2-125 — whether the agent was built with {@link GthAgentInitOptions.answersApprovals}. A
+   * `gth_subagent` child is built with the same, so a served run's child is gated like its parent.
+   * Optional so an existing implementation stays valid; absent reads as not set.
+   */
+  answersApprovals?(): boolean;
 }
 export type ToolsCleanup = () => Promise<void>;
 

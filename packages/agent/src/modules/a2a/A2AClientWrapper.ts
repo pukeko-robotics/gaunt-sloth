@@ -162,6 +162,14 @@ export function fetchWithHeaders(
         );
       }
       const next = new URL(location, url);
+      // As `fetch` does: a redirect to any other scheme (`data:`, `file:`) is a network error, not
+      // a response the server gets to forge.
+      if (next.protocol !== 'http:' && next.protocol !== 'https:') {
+        throw new Error(
+          `Refusing to follow a redirect from ${url.origin} to a ${next.protocol} URL: only http ` +
+            `and https redirects are followed.`
+        );
+      }
       const refusal = policy?.refusal(next);
       if (refusal) {
         throw new Error(

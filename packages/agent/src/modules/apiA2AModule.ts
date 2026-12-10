@@ -12,6 +12,10 @@
  * `commands.api.a2a.publicUrl`), whatever a configured `agentCard` says: a card naming any other
  * URL would send callers somewhere this server is not.
  *
+ * Both protocol versions are served on the same URLs. A request is v0.3 when its `A2A-Version`
+ * header is absent or 0.x, as the SDK decides it: the card route then returns the v0.3 card and
+ * the bindings run the SDK's v0.3 compat layer, so a v0.3 caller such as an ADK agent can call gth.
+ *
  * ## Access control, in the order a request meets it
  *
  * Everything under `/a2a` passes one middleware before the SDK sees the request, so both bindings
@@ -39,10 +43,11 @@
  *
  * One agent, built at startup under the `api` command with `answersApprovals: true` (see
  * `GthAgentInitOptions.answersApprovals` for why that is an option and not a new command). Runs go
- * through `GthServedExecutor`, which fails a task closed when the agent asks for a gated call.
+ * through `GthServedExecutor`, which fails a task closed when the agent asks for a gated call. A
+ * `gth_subagent` child inherits `answersApprovals`, so its gated calls are lifted to this agent and
+ * fail the task the same way.
  *
- * Not yet: approval modes, streaming of intermediate events, the v0.3 compatibility layer (a v0.3
- * caller, such as an ADK agent, sends no `A2A-Version` header and is answered "method not found").
+ * Not yet: approval modes, streaming of intermediate events.
  *
  * @experimental A2A support is experimental and may change.
  * @module
@@ -57,7 +62,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { Server } from 'node:http';
 import { AgentCard } from '@a2a-js/sdk';
 import { DefaultRequestHandler, InMemoryTaskStore, UnauthenticatedUser } from '@a2a-js/sdk/server';
-import { jsonRpcHandler, restHandler } from '@a2a-js/sdk/server/express';
+import { agentCardHandler, jsonRpcHandler, restHandler } from '@a2a-js/sdk/server/express';
 import { MemorySaver } from '@langchain/langgraph';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
 import type { AgentCardConfig } from '@gaunt-sloth/core/config/schema.js';
@@ -116,6 +121,18 @@ function isLoopbackHostName(host: string): boolean {
   return host.toLowerCase() === 'localhost' || isLoopbackAddress(host);
 }
 
+/**
+ * Does an `A2A-Version` header ask for the v0.3 protocol? The SDK's own rule: an absent or empty
+ * header means 0.3, and so does any version from 0.3 up to, not including, 1.0.
+ */
+function isLegacyVersionHeader(value: string | undefined): boolean {
+  const version = value?.trim() ?? '';
+  if (version === '') return true;
+  const match = /^(\d+)\.(\d+)/.exec(version);
+  if (!match) return false;
+  return Number(match[1]) === 0 && Number(match[2]) >= 3;
+}
+
 /** Resolve `commands.api.a2a`'s authentication into a {@link ServerAuth}, or throw. */
 async function resolveServerAuth(a2a: A2AServerConfig): Promise<ServerAuth> {
   if (a2a.token !== undefined && a2a.verify !== undefined) {
@@ -129,6 +146,15 @@ async function resolveServerAuth(a2a: A2AServerConfig): Promise<ServerAuth> {
   if (a2a.verify !== undefined) {
     if (typeof a2a.verify !== 'function') {
       throw new Error('commands.api.a2a.verify must be a function, set from a JS or TS config.');
+    }
+    // The card must declare what the server enforces. Without schemes it would tell callers no
+    // authentication is needed, and every one of them would then be refused.
+    if (Object.keys(a2a.securitySchemes ?? {}).length === 0) {
+      throw new Error(
+        'commands.api.a2a.verify is set but commands.api.a2a.securitySchemes is not, so the agent ' +
+          'card would declare no authentication while every unauthenticated request is refused. ' +
+          'Declare the scheme your verify hook checks.'
+      );
     }
     return { kind: 'verify', verify: a2a.verify };
   }
@@ -280,9 +306,14 @@ export function buildServedAgentCard(
   };
   const card: AgentCardConfig = {
     ...base,
+    // v1.0 first, so a v1.0 client picks a v1.0 interface. The v0.3 entries are the same URLs: the
+    // SDK routes a request by its `A2A-Version` header (absent means 0.3), and its compat layer
+    // requires the card to declare a v0.3 interface before it will serve one.
     supportedInterfaces: [
       { url: `${baseUrl}${A2A_JSONRPC_PATH}`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' },
       { url: `${baseUrl}${A2A_REST_PATH}`, protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' },
+      { url: `${baseUrl}${A2A_JSONRPC_PATH}`, protocolBinding: 'JSONRPC', protocolVersion: '0.3' },
+      { url: `${baseUrl}${A2A_REST_PATH}`, protocolBinding: 'HTTP+JSON', protocolVersion: '0.3' },
     ],
     // Streaming is served by the SDK from the executor's events; nothing else is.
     capabilities: { streaming: true },
@@ -358,13 +389,26 @@ export async function startA2AServer(
 
   const app = express();
   app.disable('x-powered-by');
-  // Served here rather than by the SDK's `agentCardHandler`, which writes `JSON.stringify` of the
-  // SDK's in-memory model: a oneof such as a security scheme goes out as `{ scheme: { $case, value
-  // } }` instead of the A2A JSON `{ httpAuthSecurityScheme: { … } }`. `AgentCard.toJSON` is the
-  // protocol's JSON form, which any A2A client reads, and the SDK's own resolver parses it too.
-  app.get(A2A_AGENT_CARD_PATH, (_req, res) => {
+  // The v1.0 card is served here rather than by the SDK's `agentCardHandler`, which writes
+  // `JSON.stringify` of the SDK's in-memory model: a oneof such as a security scheme goes out as
+  // `{ scheme: { $case, value } }` instead of the A2A JSON `{ httpAuthSecurityScheme: { … } }`.
+  // `AgentCard.toJSON` is the protocol's JSON form, which any A2A client reads, and the SDK's own
+  // resolver parses it too. A v0.3 request (no `A2A-Version` header, or a 0.x one) goes to the
+  // SDK's handler with its compat layer on, which translates the card to the v0.3 shape.
+  const legacyCardHandler = agentCardHandler({
+    agentCardProvider: async () => {
+      if (!card) throw new Error('The agent card is not ready.');
+      return card;
+    },
+    cache: { maxAge: 0 },
+    legacyCompat: { enabled: true },
+  });
+  app.use(A2A_AGENT_CARD_PATH, (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     if (!card) return notReady(res);
+    if (isLegacyVersionHeader(req.header('A2A-Version'))) return legacyCardHandler(req, res, next);
     res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Vary', 'A2A-Version');
     res.json(AgentCard.toJSON(card));
   });
   app.use('/a2a', accessMiddleware(auth, a2a.authorize, principals));
@@ -375,6 +419,10 @@ export async function startA2AServer(
     bindings ? bindings.rest(req, res, next) : notReady(res)
   );
 
+  // From here the agent is built and may hold MCP connections and child processes. Every way out
+  // that does not hand back a running server releases them, or the error is printed and the
+  // process stays alive on them.
+  const releaseAgent = () => agent.cleanup().catch(() => undefined);
   const server = await new Promise<Server>((resolve, reject) => {
     let settled = false;
     // As in `startAgUiServer`: the listen callback also runs for a bind that failed, so the
@@ -390,11 +438,10 @@ export async function startA2AServer(
         return;
       }
       settled = true;
-      reject(
-        new Error(
-          `A2A server failed to listen on port ${port} (host ${requestedHost}): ${err.message}`
-        )
+      const failure = new Error(
+        `A2A server failed to listen on port ${port} (host ${requestedHost}): ${err.message}`
       );
+      void releaseAgent().then(() => reject(failure));
     });
   });
 
@@ -404,6 +451,7 @@ export async function startA2AServer(
     // The requested host looked local and resolved to something that is not, or the socket
     // reports no address at all to check. Either way nothing was measured to be loopback.
     await new Promise<void>((done) => server.close(() => done()));
+    await releaseAgent();
     throw new Error(
       `Refusing to serve A2A without authentication: ${requestedHost} bound ` +
         `${bound ? bound.address : 'no inspectable address'}, which is not a loopback address. ` +
@@ -415,9 +463,12 @@ export async function startA2AServer(
     a2a.publicUrl?.replace(/\/+$/, '') ?? `http://${formatUrlHost(bound.address)}:${bound.port}`;
   card = buildServedAgentCard(config, baseUrl, auth.kind, a2a);
   const requestHandler = new DefaultRequestHandler(card, new InMemoryTaskStore(), executor);
+  // v0.3 compat on both bindings, so a v0.3 caller (an ADK agent) can reach gth. It sits behind
+  // the same access middleware as v1.0: the middleware is mounted on `/a2a`, in front of both.
+  const legacyCompat = { enabled: true };
   bindings = {
-    jsonRpc: jsonRpcHandler({ requestHandler, userBuilder }),
-    rest: restHandler({ requestHandler, userBuilder }),
+    jsonRpc: jsonRpcHandler({ requestHandler, userBuilder, legacyCompat }),
+    rest: restHandler({ requestHandler, userBuilder, legacyCompat }),
   };
 
   server.on('close', () => {

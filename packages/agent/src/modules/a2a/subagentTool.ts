@@ -306,6 +306,7 @@ export class GthSubagentToolSession {
         overrides: options.overrides,
         boundTools: () => options.session.boundTools(),
         mcpToolBindings: () => options.session.mcpToolBindings(),
+        answersApprovals: () => options.session.answersApprovals?.() === true,
       },
       statusSink: options.statusSink ?? subagentStatusToChannel,
       // The dispatch runs on the resolution the offer was decided on, so what the model was

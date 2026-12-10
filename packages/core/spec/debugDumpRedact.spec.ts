@@ -630,4 +630,20 @@ describe('utils/redactSecrets — GS2-125 secret references and a2aAgents header
     const transcript = 'sent env-referenced-secret-value and literal-header-secret-value';
     expect(redactText(transcript, secrets)).toBe('sent <redacted> and <redacted>');
   });
+
+  it('collectSecretValues collects a fromCommand value the resolver has cached, and only after', async () => {
+    const { clearSecretCache, resolveSecretValue } = await import('#src/config/secretRef.js');
+    const { collectSecretValues } = await import('#src/utils/redactSecrets.js');
+    clearSecretCache();
+    const value = 'command-resolved-secret-value';
+    const ref = {
+      fromCommand: [process.execPath, '-e', `process.stdout.write(${JSON.stringify(value)})`],
+    };
+    // Not vacuous: before the command has run, nothing knows the value.
+    expect(collectSecretValues(config, env)).not.toContain(value);
+    await resolveSecretValue(ref, { label: 'spec.token' });
+    expect(collectSecretValues(config, env)).toContain(value);
+    clearSecretCache();
+    expect(collectSecretValues(config, env)).not.toContain(value);
+  });
 });

@@ -910,7 +910,8 @@ export class GthLangChainAgent extends GthAbstractAgent {
     // `compactHeaderStatus` and by nothing else; it deliberately does NOT feed `this.command`,
     // which selects the mode prompt.
     this.displayCommand = options?.displayCommand;
-    this.answersApprovalsOverride = options?.answersApprovals;
+    // Only `true` counts: an untyped caller passing `false` must not narrow the gate.
+    this.answersApprovalsOverride = options?.answersApprovals === true ? true : undefined;
     debugLog(`GthLangChainAgent.init called with command: ${command || 'default'}`);
 
     // Merge command-specific filesystem config if provided
@@ -957,6 +958,7 @@ export class GthLangChainAgent extends GthAbstractAgent {
       boundTools: () => this.getBoundTools() as readonly StructuredToolInterface[],
       mcpToolBindings: () => this.getMcpToolBindings(),
       checkpointer: () => this.checkpointer,
+      answersApprovals: () => this.answersApprovalsOverride === true,
     };
     const resolvedTools =
       !toolsDisabled && this.resolvers?.resolveTools
@@ -1387,7 +1389,8 @@ export class GthLangChainAgent extends GthAbstractAgent {
     // will ever approve them.
     // GS2-125 — the surface may declare this itself (see `GthAgentInitOptions.answersApprovals`);
     // the A2A server does, so it runs as `api` and still gets the full interrupt set.
-    const answersApprovals = this.answersApprovalsOverride ?? commandAnswersApprovals(this.command);
+    const answersApprovals =
+      this.answersApprovalsOverride === true || commandAnswersApprovals(this.command);
     const noDrainTools = gateShell ? [SHELL_TOOL_NAME] : [];
     // The LIVE gated set — what THIS rung gates — for the §4.5 tool descriptions below. Narrower
     // than the interrupt set at the rated rungs, and it must stay so: a description promising an
