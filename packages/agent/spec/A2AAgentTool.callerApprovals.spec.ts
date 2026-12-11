@@ -288,6 +288,38 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
     }
   );
 
+  it('a deny entry in the calling session refuses the remote call without asking', async () => {
+    const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
+    const { createResolvers } = await import('#src/resolvers.js');
+    const agentUrl = await servedRemote();
+    const model = new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' }));
+    const runner = new GthAgentRunner(vi.fn(), createResolvers());
+    await runner.init(
+      'code',
+      baseConfig(model, {
+        approvals: {
+          mode: 'manual',
+          deny: [{ type: 'tool', matcher: 'exact', pattern: 'write_file' }],
+        },
+        builtInTools: { run_shell_command: false },
+        a2aAgents: { remote: { agentId: 'remote', agentUrl } },
+      }),
+      new MemorySaver()
+    );
+    const asked: PendingToolInterrupt[] = [];
+    runner.setToolApprovalCallback(async (pending) => {
+      asked.push(pending);
+      return { type: 'approve', scope: 'once' };
+    });
+    try {
+      await runner.processMessages([new HumanMessage('ask the remote agent')]);
+      expect(asked.filter((p) => p.origin)).toEqual([]);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      await runner.cleanup();
+    }
+  });
+
   it('a session with no one to ask fails closed, naming the remote agent and no allow entry', async () => {
     const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
     const { NonInteractiveEscalationError } =

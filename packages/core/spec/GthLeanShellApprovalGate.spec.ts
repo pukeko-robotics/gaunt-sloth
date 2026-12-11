@@ -246,12 +246,22 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
    * even where a `safe` rating would settle a local one, because the rater judges this machine's
    * shell; at `bypass` it is approved without a prompt, with one line naming the agent and call.
    */
-  const remoteShellDecision = async (rung: 'assisted' | 'auto' | 'bypass') => {
+  const remoteShellDecision = async (
+    rung: 'manual' | 'assisted' | 'auto' | 'bypass',
+    call: { name?: string; agent?: string; deny?: string } = {}
+  ) => {
     const verdict = { outcome: 'safe', reason: 'harmless' };
     rateShellCommandMock.mockResolvedValue(verdict);
     mapVerdictToActionMock.mockReturnValue({ action: 'approve', verdict });
     const statusUpdate = vi.fn();
-    const runner = await makeRunner([], { approvals: rung } as Partial<GthConfig>, statusUpdate);
+    const approvals = call.deny
+      ? { mode: rung, deny: [{ type: 'shell', matcher: 'exact', pattern: call.deny }] }
+      : rung;
+    const runner = await makeRunner(
+      [],
+      { approvals } as unknown as Partial<GthConfig>,
+      statusUpdate
+    );
     const human = vi.fn(async (): Promise<ToolApprovalDecision> => ({
       type: 'reject',
       message: 'not here',
@@ -263,9 +273,9 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
       }
     ).decideToolApproval.bind(runner);
     const decision = await decide({
-      name: 'run_shell_command',
+      name: call.name ?? 'run_shell_command',
       args: { command: 'ls -la' },
-      origin: { kind: 'remote-agent', name: 'remote', taskId: 'task-1' },
+      origin: { kind: 'remote-agent', name: call.agent ?? 'remote', taskId: 'task-1' },
     } as unknown as PendingToolInterrupt);
     const lines = statusUpdate.mock.calls.map(([, message]) => String(message));
     return { decision, human, lines };
@@ -290,6 +300,44 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
       lines.filter((line) => line.includes('the remote agent remote may run run_shell_command'))
     ).toHaveLength(1);
   });
+
+  /**
+   * The bypass line is the only record of an unattended approval, and both names in it come from
+   * the wire: a hostile served agent must not be able to break it into several lines or send a
+   * terminal escape through it. Every control character is built from its code point.
+   */
+  it('GS2-125: the bypass line neutralises hostile names into one visible line', async () => {
+    const CR = String.fromCodePoint(0x0d);
+    const LF = String.fromCodePoint(0x0a);
+    const ESC = String.fromCodePoint(0x1b);
+    const { decision, lines } = await remoteShellDecision('bypass', {
+      name: `write_file${CR}${ESC}[2Jforged-tool`,
+      agent: `remote${LF}forged-agent`,
+    });
+    expect(decision).toEqual({ type: 'approve', scope: 'once' });
+    const line = lines.find((l) => l.includes('Approved without asking (bypass)'));
+    expect(line).toBeDefined();
+    expect(line).not.toMatch(/[\r\n\x1b]/);
+    expect(line).toContain('forged-tool');
+    expect(line).toContain('forged-agent');
+    expect(line).toContain('\\x1b');
+  });
+
+  /**
+   * A deny entry still refuses a remote agent's call, with no prompt, at every rung — it is the
+   * one local list that does — and the refusal names the remote agent.
+   */
+  it.each(['manual', 'auto', 'bypass'] as const)(
+    'GS2-125: at %s a deny entry refuses a remote call without a prompt, naming the agent',
+    async (rung) => {
+      const { decision, human } = await remoteShellDecision(rung, { deny: 'ls -la' });
+      expect(human).not.toHaveBeenCalled();
+      expect(decision.type).toBe('reject');
+      const message = (decision as { message?: string }).message ?? '';
+      expect(message).toContain('The remote agent remote asked for this call.');
+      expect(message).toContain('deny list');
+    }
+  );
 
   it('reject: the tool never executes, the model observes the rejection and the run ends cleanly', async () => {
     const runner = await makeRunner(['rm -rf ~/things']);

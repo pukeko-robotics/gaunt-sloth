@@ -863,7 +863,8 @@ export const APPROVAL_RUNG_DESCRIPTIONS: Record<ApprovalRung, string> = {
     'argument that led there.',
   bypass:
     'No gate, for a throwaway environment you would not mind losing. Whatever Gaunt Sloth decides ' +
-    'to run, runs — nothing is rated and nothing is asked; only your refusals still apply, both ' +
+    'to run, runs — nothing is rated and nothing is asked (a remote agent’s request is approved ' +
+    'with a line naming it); only your refusals still apply, both ' +
     'the ones in your config’s deny list and the ones you saved to this project.',
 };
 

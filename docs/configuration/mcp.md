@@ -280,11 +280,12 @@ the remote agent needs approved then comes to this session:
 - **At `bypass`** this session approves it without asking, and shows one line naming the remote
   agent and the call.
 
+An entry in this session's `approvals.deny` still refuses a remote agent's call, at every level and
+without asking, and the refusal names the remote agent.
+
 You are not asked about calls the remote agent's own approval level lets through, and a remote
 agent running with `approvalMode: bypass` never asks. Under `gth api ag-ui` the tool does not offer,
 so the remote agent decides by its own approval mode.
-- **Under `gth api ag-ui`** the tool does not offer, so the remote agent decides by its own approval
-  mode.
 
 ### Where the headers may go
 

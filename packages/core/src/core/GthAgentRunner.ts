@@ -2294,7 +2294,12 @@ export class GthAgentRunner {
           : `Refused: the user chose to always refuse this earlier in this session (matched ` +
             `"${described}"). That refusal lasts until the session ends; ask the user if you ` +
             'believe it should be lifted.';
-      return this.stage(record, 'deny-list', { type: 'reject', message });
+      // GS2-125 — a refusal stands for a remote agent's call too, and says whose call it was, so
+      // a write refused on another machine's behalf is not read as this session's own.
+      const named = remote
+        ? `The remote agent ${neutralizeToOneLine(tool.origin?.name ?? '')} asked for this call. ${message}`
+        : message;
+      return this.stage(record, 'deny-list', { type: 'reject', message: named });
     }
 
     // (2) `bypass` (config or `/approvals bypass`): approve a gated shell command WITHOUT
