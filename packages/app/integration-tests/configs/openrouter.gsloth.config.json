@@ -1,9 +1,9 @@
 {
   "llm": {
     "type": "openrouter",
-    "model": "xiaomi/mimo-v2.6-flash",
+    "model": "z-ai/glm-5.3-flash",
     "provider": {
-      "order": ["xiaomi"],
+      "order": ["z-ai"],
       "allow_fallbacks": true
     }
   },
