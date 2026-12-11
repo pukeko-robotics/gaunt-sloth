@@ -110,3 +110,45 @@ describe('GS2-125 — served lanes', () => {
     expect(runners[1].cleanup).not.toHaveBeenCalled();
   });
 });
+
+describe('GS2-125 — a cancelled run is never parked', () => {
+  // Over HTTP the run's abort stops the graph before a gated call reaches the callback, so this
+  // guard is pinned here, with a runner that asks the callback after the cancel regardless.
+  it('the caller callback refuses a call that arrives after the cancel, so the cancel returns', async () => {
+    const { GthServedExecutor } = await import('#src/modules/a2a/servedExecutor.js');
+    const { CALLER_APPROVALS_EXTENSION_URI } = await import('#src/modules/a2a/callerApprovals.js');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let callback: ((pending: unknown) => unknown) | null = null;
+    const started = vi.fn();
+    const replies: unknown[] = [];
+    const runner = {
+      ...fakeRunner(),
+      setToolApprovalCallback: vi.fn((cb: typeof callback) => (callback = cb)),
+      async *processMessagesWithEvents() {
+        started();
+        await held;
+        replies.push(await callback!({ name: 'write_file', args: {} }));
+        yield { type: 'text' as const, delta: 'ok' };
+      },
+    };
+    const executor = new GthServedExecutor({
+      createRunner: async () => runner as never,
+      checkpointer: { deleteThread: vi.fn(async () => undefined) } as never,
+    });
+    const ctx = ctxFor('alice', 'x') as unknown as { userMessage: Message; taskId: string };
+    ctx.userMessage.extensions = [CALLER_APPROVALS_EXTENSION_URI];
+    const taskBus = bus();
+    const running = executor.execute(ctx as never, taskBus);
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+
+    const cancelBus = bus();
+    const cancelling = executor.cancelTask(ctx.taskId, cancelBus);
+    release();
+    await cancelling;
+    await running;
+    expect(replies).toEqual([{ type: 'teardown' }]);
+    expect(taskBus.states).not.toContain(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(cancelBus.states).toEqual([TaskState.TASK_STATE_CANCELED]);
+  }, 5_000);
+});

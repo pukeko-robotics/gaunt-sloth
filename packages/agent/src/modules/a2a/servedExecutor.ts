@@ -6,23 +6,27 @@
  *
  * Every run goes through a `GthAgentRunner`, the same class that drives `gth chat`, `code`
  * and `exec`. Its approval gate (`decideToolApproval`) is the one place that applies, in order:
- * the live rung, the deny list, the hardline floor, the allow list and escalate entries, the rater
- * at `assisted`/`auto`, and only then a person. The three approval modes are three answers to that
- * last step, and nothing else:
+ * the live rung, the deny list, the allow list and escalate entries, and only then a person. The
+ * three approval modes are three answers to that last step, and nothing else:
  *
  * - **headless** (the default): no approval callback. The runner then refuses the call with its
  *   own `NonInteractiveEscalationError`, exactly as `gth exec` does, and the task ends `FAILED`
  *   naming the call. Chosen over handing the model a refused tool result, for the reason the
  *   runner records at that site (§6.2): a model handed a refusal just works around it, while the
- *   operator needs to see what was asked and which `approvals.allow` entry would let it run. Calls
- *   the rater refuses at `auto` still come back to the model as failed tool results first, as they
- *   do everywhere; only what would reach a person fails the task.
+ *   operator needs to see what was asked and which `approvals.allow` entry would let it run.
  * - **caller-answered** (the client named the caller-approvals extension, see
  *   `callerApprovals.ts`): the callback parks the task at `INPUT_REQUIRED` with the call, and the
  *   caller's follow-up message on the same task answers it.
  * - **bypass** (`commands.api.a2a.approvalMode: 'bypass'`): the callback approves. This is not the
- *   `bypass` RUNG: the rung still decides what is gated, and the deny list and the floor refuse
- *   before any callback is asked.
+ *   `bypass` RUNG: the rung still decides what is gated, and the deny list refuses before any
+ *   callback is asked.
+ *
+ * **The rater and the hardline floor take no part in a served run.** Both judge only shell
+ * commands, and the shell tool is never bound under the `api` command (it binds only on the
+ * developer commands, whatever `builtInTools` says), in a served run or in its `gth_subagent`
+ * children. So at `assisted`, `auto` and the `bypass` rung nothing is gated in a served run, and at
+ * `manual` and `write` the rung's own grant decides. If the shell is ever bound under `api`, the
+ * rater and floor paths become reachable here and need their own served specs.
  *
  * Every answer from the network is `once`: see `readCallerDecision`.
  *
@@ -57,14 +61,20 @@
  *   it. Callers sharing a principal (every holder of one bearer token is one principal) share a
  *   lane, as they share one trust level.
  *
- * The SDK's `InMemoryTaskStore` that sits beside this executor keeps task records without a
- * bound; that is the SDK's store and is left as it is.
+ * **What one principal can still grow without bound**, none of which lets it block another: its own
+ * lane's queue (every queued task holds an open request and a run entry), the SDK's
+ * `InMemoryTaskStore` beside this executor (task records are never dropped), and, across new
+ * principals, one full runner per lane (its MCP servers and their processes), up to
+ * `maxPrincipals`. Per-principal resource limits belong to GS2-127 (per-principal authorization),
+ * and are left to it.
  *
  * ## Cancel
  *
  * A cancel stops a run the way Esc does: it aborts the run's signal, then answers a parked approval
  * with a teardown (in that order, so the refusal does not resume the model for another step), and
- * the runner's end-of-turn sweep cancels any subagent child and frees the slot. A conversation that
+ * the runner's end-of-turn sweep cancels any subagent child and frees the slot. A task still queued
+ * behind another on its lane has nothing to stop: it is released and reported `CANCELED` at once,
+ * rather than after the task ahead of it, which may be an approval parked indefinitely. A conversation that
  * ends with a call still parked in its thread (a failure, a cancel) is deleted, because a provider
  * rejects the next message on a thread holding a tool call with no result.
  *
@@ -88,10 +98,12 @@ import type {
   ToolApprovalReply,
 } from '@gaunt-sloth/core/core/types.js';
 import { debugLogError } from '@gaunt-sloth/core/utils/debugUtils.js';
+import { randomUUID } from 'node:crypto';
 import {
   callerApprovalRequest,
   optsInToCallerApprovals,
   readCallerDecision,
+  type CallerApprovalRequest,
 } from '#src/modules/a2a/callerApprovals.js';
 import { dataPart, messageText, readText, textPart } from '#src/modules/a2a/parts.js';
 
@@ -178,8 +190,16 @@ interface ServedRun {
   /** Resolved when the run has finished and released its lane. */
   readonly ended: Latch;
   cancelled: boolean;
+  /** Set once `drive` has taken the run off its lane's queue. */
+  started: boolean;
+  /** Set once the run has let go of its lane; releasing is done once. */
+  released: boolean;
   /** Set while the run waits for the caller's answer. */
   parked?: (reply: ToolApprovalReply) => void;
+  /** The request the run is parked on, while it is; a follow-up must bind to it. */
+  request?: CallerApprovalRequest;
+  /** Every `messageId` this task has received, so a replayed message is not read twice. */
+  readonly messageIds: Set<string>;
 }
 
 /** Runs network callers' tasks on served gth sessions. See the module docs. */
@@ -236,6 +256,9 @@ export class GthServedExecutor implements AgentExecutor {
       settled: latch(),
       ended: latch(),
       cancelled: false,
+      started: false,
+      released: false,
+      messageIds: new Set(ctx.userMessage?.messageId ? [ctx.userMessage.messageId] : []),
     };
     this.runs.set(taskId, run);
     lane.active++;
@@ -267,8 +290,15 @@ export class GthServedExecutor implements AgentExecutor {
         metadata: undefined,
       })
     );
+    if (!run) return;
+    // Still queued behind another task on its lane: nothing has started, so release it now rather
+    // than after the task ahead, which may be an approval parked indefinitely. `drive` skips it.
+    if (!run.started) {
+      this.release(run);
+      return;
+    }
     // The cancel returns once the run has let go of its lane, its thread and its subagent.
-    if (run) await run.ended.promise;
+    await run.ended.promise;
   };
 
   /** Close every lane's runner. For the server's shutdown. */
@@ -305,12 +335,29 @@ export class GthServedExecutor implements AgentExecutor {
     if (servedThreadId(principalOf(ctx), contextId) !== run.threadId) {
       throw new Error(`Task ${taskId} belongs to another caller.`);
     }
+    run.bus = bus;
+    const messageId = ctx.userMessage?.messageId ?? '';
+    const reading = run.messageIds.has(messageId)
+      ? {
+          notAnswer: `Message ${messageId} was already received on this task, so it was not applied.`,
+        }
+      : readCallerDecision(ctx.userMessage, run.request!);
+    run.messageIds.add(messageId);
+    if ('notAnswer' in reading) {
+      // Not an answer: the call stays parked, and the caller is shown the request again.
+      this.status(
+        run,
+        TaskState.TASK_STATE_INPUT_REQUIRED,
+        this.agentMessage(run, [textPart(reading.notAnswer), dataPart(run.request)])
+      );
+      return;
+    }
     const resume = run.parked;
     run.parked = undefined;
-    run.bus = bus;
+    run.request = undefined;
     run.settled = latch();
     this.status(run, TaskState.TASK_STATE_WORKING);
-    resume(readCallerDecision(ctx.userMessage));
+    resume(reading.reply);
     await run.settled.promise;
   }
 
@@ -322,6 +369,7 @@ export class GthServedExecutor implements AgentExecutor {
     try {
       // Cancelled while it waited: `cancelTask` has already published CANCELED.
       if (run.cancelled) return;
+      run.started = true;
       runner = await lane.runner;
       await this.touchThread(lane, run.threadId);
       await runner.resumeConversation({ threadId: run.threadId, grants: { allow: [], deny: [] } });
@@ -354,12 +402,20 @@ export class GthServedExecutor implements AgentExecutor {
       if (failure !== undefined) {
         this.status(run, TaskState.TASK_STATE_FAILED, this.agentMessage(run, [textPart(failure)]));
       }
-      this.runs.delete(run.taskId);
-      lane.active--;
-      run.parked = undefined;
-      run.settled.open();
-      run.ended.open();
+      this.release(run);
     }
+  }
+
+  /** Let go of the run's lane and open its latches. Once only: a cancel and `drive` may both ask. */
+  private release(run: ServedRun): void {
+    if (run.released) return;
+    run.released = true;
+    this.runs.delete(run.taskId);
+    run.lane.active--;
+    run.parked = undefined;
+    run.request = undefined;
+    run.settled.open();
+    run.ended.open();
   }
 
   /** The approval callback for one task's mode. See the module docs. */
@@ -369,10 +425,12 @@ export class GthServedExecutor implements AgentExecutor {
     return (pending: PendingToolInterrupt) => {
       if (run.cancelled) return { type: 'teardown' };
       const reply = new Promise<ToolApprovalReply>((resolve) => (run.parked = resolve));
+      // A fresh id per park, so an answer binds to this call and no other (see callerApprovals.ts).
+      run.request = callerApprovalRequest(pending, randomUUID());
       this.status(
         run,
         TaskState.TASK_STATE_INPUT_REQUIRED,
-        this.agentMessage(run, [dataPart(callerApprovalRequest(pending))])
+        this.agentMessage(run, [dataPart(run.request)])
       );
       // The request is answered for now: the task is parked, and the caller's follow-up resumes it.
       run.settled.open();

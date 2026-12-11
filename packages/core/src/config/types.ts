@@ -141,13 +141,16 @@ export interface A2AServerConfig {
    * Who answers a call the serving profile's approval rung gates. The rung still decides WHAT is
    * gated, in every mode; this decides only who answers it.
    *
-   * - `headless` (the default): nobody is asked. The deny list, the hardline floor, the allow list
-   *   and (at `assisted`/`auto`) the rater decide; a call that would still need a person ends the
-   *   task `FAILED`, naming the call. A client that opts in to the caller-approvals extension (see
-   *   the card's `capabilities.extensions`) answers its own task's calls instead.
-   * - `bypass`: every call that would need a person is approved. The deny list and the hardline
-   *   floor still refuse. Refused at startup unless `token` or `verify` is set, because anyone who
-   *   reaches the port would drive this machine's tools.
+   * - `headless` (the default): nobody is asked. The rung, the deny list and the allow list decide;
+   *   a call that would still need a person ends the task `FAILED`, naming the call. A client that
+   *   opts in to the caller-approvals extension (see the card's `capabilities.extensions`) answers
+   *   its own task's calls instead.
+   * - `bypass`: every call that would need a person is approved. The deny list still refuses.
+   *   Refused at startup unless `token` or `verify` is set, because anyone who reaches the port
+   *   would drive this machine's tools.
+   *
+   * The shell tool is never bound under `api`, so the rater and the hardline floor, which judge only
+   * shell commands, take no part in a served run.
    */
   approvalMode?: 'headless' | 'bypass';
 }

@@ -17,11 +17,21 @@
  * ## The exchange
  *
  * A gated call parks the task at `INPUT_REQUIRED`. Its status message carries one data part in
- * the shape `gth_subagent` lifts (LangChain's human-in-the-loop request):
- * `{ actionRequests: [{ name, args, description? }], reviewConfigs: [{ actionName,
+ * the shape `gth_subagent` lifts (LangChain's human-in-the-loop request), plus an `id` per request:
+ * `{ actionRequests: [{ id, name, args, description? }], reviewConfigs: [{ actionName,
  * allowedDecisions: ['approve', 'reject'] }] }`. The client answers with a follow-up message on the
- * same task carrying a data part `{ decisions: [{ type: 'approve' } | { type: 'reject', message? }] }`,
- * one decision per request. Anything else is read as a refusal, never as an approval.
+ * same task carrying a data part
+ * `{ decisions: [{ id, type: 'approve' } | { id, type: 'reject', message? }] }`, one decision per
+ * request, in order, each echoing its request's `id`.
+ *
+ * **A decision is bound to the call it answers.** The `id` is minted fresh each time a call parks,
+ * so an answer can only decide the call its sender was shown. Without it, a resent or delayed
+ * approval (an HTTP retry, a proxy replay) would approve whatever call happened to be parked next,
+ * one the sender never saw. A follow-up that does not bind (a missing or stale `id`, the wrong
+ * number of decisions, no decisions at all) or that reuses a `messageId` already seen on the task
+ * is **not an answer**: the call stays parked and the task stays at `INPUT_REQUIRED`, re-sending
+ * the request with the reason. A bound decision of any type but `approve` is a refusal, never an
+ * approval.
  *
  * @experimental A2A support is experimental and may change.
  * @module
@@ -45,6 +55,8 @@ export const CALLER_APPROVALS_EXTENSION = {
 
 /** One pending call, as an `INPUT_REQUIRED` status message carries it. */
 export interface CallerActionRequest {
+  /** Minted when the call parks; the decision must echo it. See the module docs. */
+  id: string;
   name: string;
   args: Record<string, unknown>;
   description?: string;
@@ -71,13 +83,21 @@ export function optsInToCallerApprovals(
  * The request for one pending call. A call lifted from a `gth_subagent` child says so in its
  * description, so the caller is not asked about a call the served agent itself did not make.
  */
-export function callerApprovalRequest(pending: PendingToolInterrupt): CallerApprovalRequest {
+export function callerApprovalRequest(
+  pending: PendingToolInterrupt,
+  id: string
+): CallerApprovalRequest {
   const description = pending.origin
     ? `Requested by the subagent ${pending.origin.name}.`
     : undefined;
   return {
     actionRequests: [
-      { name: pending.name, args: pending.args ?? {}, ...(description ? { description } : {}) },
+      {
+        id,
+        name: pending.name,
+        args: pending.args ?? {},
+        ...(description ? { description } : {}),
+      },
     ],
     reviewConfigs: [{ actionName: pending.name, allowedDecisions: ['approve', 'reject'] }],
   };
@@ -87,24 +107,62 @@ const UNREADABLE_ANSWER =
   "The caller's answer to this approval could not be read, so the call was refused.";
 
 /**
+ * What a follow-up message amounts to: an answer to the parked request, or not an answer at all
+ * (`notAnswer`, the reason to send back), in which case the call stays parked.
+ */
+export type CallerDecisionReading = { reply: ToolApprovalReply } | { notAnswer: string };
+
+/**
  * The caller's answer, from a follow-up message, as the runner's approval reply.
+ *
+ * **It must bind to the parked request** (see the module docs): exactly one decision per request,
+ * each echoing its request's `id`. Anything that does not bind is `notAnswer`.
  *
  * **An approval is always `once`, and a refusal never carries a scope.** A remote caller's answer
  * must not write a sticky grant or refusal: at `always` that would edit this machine's project
  * allow or deny file, and at `session` it would land in a store every caller of this principal's
- * runner shares. Anything other than exactly one recognisable decision is a refusal.
+ * runner shares. A bound decision whose type is not `approve` or `reject` is a refusal.
+ *
+ * @param message - The follow-up message.
+ * @param request - The request the task is parked on.
  */
-export function readCallerDecision(message: Message | undefined): ToolApprovalReply {
+export function readCallerDecision(
+  message: Message | undefined,
+  request: CallerApprovalRequest
+): CallerDecisionReading {
+  const expected = request.actionRequests.map((action) => action.id);
   const decisions = readData(message, 'decisions');
-  if (!Array.isArray(decisions) || decisions.length !== 1) {
-    return { type: 'reject', message: UNREADABLE_ANSWER };
+  if (!Array.isArray(decisions) || decisions.length === 0) {
+    return { notAnswer: 'The message carried no decisions for the parked call.' };
   }
-  const decision = decisions[0] as { type?: unknown; message?: unknown } | null;
-  if (decision?.type === 'approve') return { type: 'approve', scope: 'once' };
-  if (decision?.type === 'reject') {
-    return typeof decision.message === 'string' && decision.message.trim().length > 0
-      ? { type: 'reject', message: decision.message }
-      : { type: 'reject' };
+  if (decisions.length !== expected.length) {
+    return {
+      notAnswer:
+        `The message carried ${decisions.length} decisions for ${expected.length} parked ` +
+        `call(s); send exactly one per call.`,
+    };
   }
-  return { type: 'reject', message: UNREADABLE_ANSWER };
+  const bound = decisions.every(
+    (decision, index) =>
+      typeof (decision as { id?: unknown } | null)?.id === 'string' &&
+      (decision as { id: string }).id === expected[index]
+  );
+  if (!bound) {
+    return {
+      notAnswer:
+        'The decision does not name the call parked now (its id is missing or is from an ' +
+        'earlier request), so it was not applied.',
+    };
+  }
+  const decision = decisions[0] as { type?: unknown; message?: unknown };
+  if (decision.type === 'approve') return { reply: { type: 'approve', scope: 'once' } };
+  if (decision.type === 'reject') {
+    return {
+      reply:
+        typeof decision.message === 'string' && decision.message.trim().length > 0
+          ? { type: 'reject', message: decision.message }
+          : { type: 'reject' },
+    };
+  }
+  return { reply: { type: 'reject', message: UNREADABLE_ANSWER } };
 }

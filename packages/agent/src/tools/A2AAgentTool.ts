@@ -49,7 +49,8 @@ export interface A2AAgentToolOptions {
 
 /** One `INPUT_REQUIRED` round of a remote task. */
 interface RemoteRound {
-  requests: CallerActionRequest[];
+  /** As the remote agent sent them; `id` is absent only from a server that does not mint one. */
+  requests: (Omit<CallerActionRequest, 'id'> & { id?: string })[];
   delivered: boolean;
 }
 
@@ -66,21 +67,29 @@ const MAX_KEPT_EXCHANGES = 100;
 
 /**
  * The decisions to send for a round, from the value the session's drain loop resumed the interrupt
- * with. Only `type` and a rejection's `message` go to the remote agent. Anything that is not one
- * decision per request is answered with refusals, so a malformed resume can never approve a call.
+ * with. Only `type`, a rejection's `message`, and the `id` of the request each decision answers go
+ * to the remote agent: the id binds the decision to the call this session was shown (see
+ * `callerApprovals.ts`). Anything that is not one decision per request is answered with refusals,
+ * so a malformed resume can never approve a call.
+ *
+ * Exported for its spec only.
+ * @internal
  */
-function decisionsFor(answer: unknown, round: RemoteRound): unknown[] {
+export function decisionsFor(answer: unknown, requests: readonly { id?: unknown }[]): unknown[] {
+  const idOf = (index: number) =>
+    typeof requests[index]?.id === 'string' ? { id: requests[index].id as string } : {};
   const decisions = (answer as { decisions?: unknown } | undefined)?.decisions;
-  if (Array.isArray(decisions) && decisions.length === round.requests.length) {
-    return decisions.map((d) => {
+  if (Array.isArray(decisions) && decisions.length === requests.length) {
+    return decisions.map((d, index) => {
       const decision = d as { type?: unknown; message?: unknown } | null;
-      if (decision?.type === 'approve') return { type: 'approve' };
+      if (decision?.type === 'approve') return { ...idOf(index), type: 'approve' };
       return typeof decision?.message === 'string'
-        ? { type: 'reject', message: decision.message }
-        : { type: 'reject' };
+        ? { ...idOf(index), type: 'reject', message: decision.message }
+        : { ...idOf(index), type: 'reject' };
     });
   }
-  return round.requests.map(() => ({
+  return requests.map((_, index) => ({
+    ...idOf(index),
     type: 'reject',
     message: 'The approval answer for this remote call was malformed.',
   }));
@@ -151,7 +160,7 @@ export const createA2AAgentTool = (config: A2AClientConfig, options: A2AAgentToo
         round.delivered = true;
         record(
           exchange,
-          await client.sendRaw([dataPart({ decisions: decisionsFor(answer, round) })], {
+          await client.sendRaw([dataPart({ decisions: decisionsFor(answer, round.requests) })], {
             taskId: exchange.taskId,
             contextId: exchange.contextId,
           })

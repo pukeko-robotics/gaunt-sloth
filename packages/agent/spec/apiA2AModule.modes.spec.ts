@@ -226,7 +226,12 @@ function parkedRequest(task: Task) {
   for (const part of task.status?.message?.parts ?? []) {
     if (part.content?.$case === 'data') {
       return part.content.value as {
-        actionRequests: { name: string; args: Record<string, unknown>; description?: string }[];
+        actionRequests: {
+          id: string;
+          name: string;
+          args: Record<string, unknown>;
+          description?: string;
+        }[];
         reviewConfigs: { actionName: string; allowedDecisions: string[] }[];
       };
     }
@@ -234,8 +239,21 @@ function parkedRequest(task: Task) {
   return undefined;
 }
 
-const answerWith = (task: Task, decision: unknown) =>
-  message([data({ decisions: [decision] })], { taskId: task.id, contextId: task.contextId });
+/** A follow-up answering the call `task` is parked on, echoing that call's id. */
+const answerWith = (task: Task, decision: object) =>
+  message(
+    [data({ decisions: [{ id: parkedRequest(task)?.actionRequests[0]?.id, ...decision }] })],
+    {
+      taskId: task.id,
+      contextId: task.contextId,
+    }
+  );
+
+/** The raw follow-up, exactly as given: for the cells about answers that do not bind. */
+const rawAnswer = (task: Task, decisions: unknown, messageId?: string) => ({
+  ...message([data({ decisions })], { taskId: task.id, contextId: task.contextId }),
+  ...(messageId ? { messageId } : {}),
+});
 
 describe('GS2-125 — headless (the default)', () => {
   it('fails the task naming the call, never leaving it unanswered, where AG-UI would run it', async () => {
@@ -302,7 +320,9 @@ describe('GS2-125 — caller-answered (the client opts in)', () => {
     const parked = await send(client, message([text('please write it')], { optIn: true }));
     expect(parked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
     expect(parkedRequest(parked)).toEqual({
-      actionRequests: [{ name: 'write_file', args: { path: target, content: 'written' } }],
+      actionRequests: [
+        { id: expect.any(String), name: 'write_file', args: { path: target, content: 'written' } },
+      ],
       reviewConfigs: [{ actionName: 'write_file', allowedDecisions: ['approve', 'reject'] }],
     });
     // Parked, so nothing has run yet.
@@ -337,10 +357,7 @@ describe('GS2-125 — caller-answered (the client opts in)', () => {
     const base = await start(config(new ScriptedModel(writer(target))));
     const client = await clientFor(base);
     const first = await send(client, message([text('please write it')], { optIn: true }));
-    const firstDone = await send(
-      client,
-      answerWith(first, { type: 'approve', scope: 'always' } as unknown)
-    );
+    const firstDone = await send(client, answerWith(first, { type: 'approve', scope: 'always' }));
     expect(firstDone.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
     const second = await send(
       client,
@@ -374,10 +391,7 @@ describe('GS2-125 — caller-answered (the client opts in)', () => {
     const client = await clientFor(base);
     const first = await send(client, message([text('please write it')], { optIn: true }));
     expect(first.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
-    const again = await send(
-      client,
-      answerWith(first, { type: 'approve', scope: 'session' } as unknown)
-    );
+    const again = await send(client, answerWith(first, { type: 'approve', scope: 'session' }));
     expect(again.id).toBe(first.id);
     expect(again.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
     const done = await send(client, answerWith(again, { type: 'approve' }));
@@ -681,4 +695,191 @@ describe('GS2-125 — callers do not starve each other', () => {
     const done = await send(alice, answerWith(parked, { type: 'approve' }));
     expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
   });
+});
+
+/** Write `first`, then `second`, then answer: two gated calls in one task. */
+const twoWrites =
+  (first: string, second: string): Step =>
+  (messages) => {
+    const results = messages.filter((m) => ToolMessage.isInstance(m)).length;
+    if (results >= 2) return new AIMessage('both done');
+    return new AIMessage({
+      content: '',
+      tool_calls: [
+        {
+          name: 'write_file',
+          args: { path: results === 0 ? first : second, content: 'written' },
+          id: `call-${results}-${Math.random()}`,
+        } satisfies ToolCall,
+      ],
+    });
+  };
+
+describe('GS2-125 — a decision is bound to the call it answers', () => {
+  it('a replayed approval does not approve the next call, which the sender never saw', async () => {
+    const file1 = join(workDir, 'file-1.txt');
+    const file2 = join(workDir, 'file-2.txt');
+    const base = await start(config(new ScriptedModel(twoWrites(file1, file2))));
+    const client = await clientFor(base);
+    const parked1 = await send(client, message([text('write both')], { optIn: true }));
+    expect(parkedRequest(parked1)!.actionRequests[0].args.path).toBe(file1);
+
+    const approve1 = rawAnswer(
+      parked1,
+      [{ id: parkedRequest(parked1)!.actionRequests[0].id, type: 'approve' }],
+      `approve-1-${Math.random()}`
+    );
+    const parked2 = await send(client, approve1);
+    expect(readFileSync(file1, 'utf8')).toBe('written');
+    expect(parked2.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(parkedRequest(parked2)!.actionRequests[0].args.path).toBe(file2);
+    expect(parkedRequest(parked2)!.actionRequests[0].id).not.toBe(
+      parkedRequest(parked1)!.actionRequests[0].id
+    );
+
+    // The identical message again (a retry, a proxy replay): same body, same messageId.
+    const replayed = await send(client, approve1);
+    expect(replayed.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(statusText(replayed)).toContain('already received');
+    expect(existsSync(file2)).toBe(false);
+
+    // The same stale decision under a fresh messageId: it names the earlier call, so not applied.
+    const stale = await send(client, {
+      ...approve1,
+      messageId: `approve-1-again-${Math.random()}`,
+    });
+    expect(stale.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(statusText(stale)).toContain('does not name the call parked now');
+    // Not an answer, so the request is shown again, unchanged.
+    expect(parkedRequest(stale)).toEqual(parkedRequest(parked2));
+    expect(existsSync(file2)).toBe(false);
+
+    // The real answer to the second call still works.
+    const done = await send(client, answerWith(stale, { type: 'reject', message: 'not that one' }));
+    expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    expect(existsSync(file2)).toBe(false);
+  });
+
+  it.each([
+    ['a decision with no id', () => [{ type: 'approve' }], 'does not name the call'],
+    [
+      'a decision with a wrong id',
+      () => [{ id: 'not-the-call', type: 'approve' }],
+      'does not name',
+    ],
+    [
+      'two decisions for one call',
+      (id: string) => [
+        { id, type: 'approve' },
+        { id, type: 'reject' },
+      ],
+      'send exactly one per call',
+    ],
+    ['no decisions', () => [], 'no decisions'],
+    ['decisions that are not a list', (id: string) => ({ id, type: 'approve' }), 'no decisions'],
+  ])('%s is not an answer: the call stays parked', async (_name, decisions, reason) => {
+    const base = await start(config(new ScriptedModel(writer(target))));
+    const client = await clientFor(base);
+    const parked = await send(client, message([text('please write it')], { optIn: true }));
+    const id = parkedRequest(parked)!.actionRequests[0].id;
+    const after = await send(client, rawAnswer(parked, decisions(id)));
+    expect(after.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(statusText(after)).toContain(reason);
+    expect(existsSync(target)).toBe(false);
+    // Still answerable.
+    const done = await send(client, answerWith(after, { type: 'approve' }));
+    expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    expect(readFileSync(target, 'utf8')).toBe('written');
+  });
+});
+
+describe('GS2-125 — the opt-in and cancel, pinned', () => {
+  it('opting in through the A2A-Extensions header alone is enough', async () => {
+    const base = await start(config(new ScriptedModel(writer(target))));
+    const client = await clientFor(base, { 'A2A-Extensions': EXTENSION });
+    const parked = await send(client, message([text('please write it')]));
+    expect(parked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+  });
+
+  it('cancelling a task queued behind a parked approval returns at once', async () => {
+    const queuedTarget = join(workDir, 'queued.txt');
+    const model = new ScriptedModel((messages) =>
+      lastHuman(messages).includes('queued')
+        ? writer(queuedTarget)(messages)
+        : writer(target)(messages)
+    );
+    const base = await start(config(model));
+    const client = await clientFor(base);
+    const parked = await send(client, message([text('please write it')], { optIn: true }));
+    expect(parked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+
+    // The same caller's next task waits behind the parked one on its lane.
+    const stream = client.sendMessageStream({
+      tenant: '',
+      message: message([text('write the queued one')], { optIn: true }),
+      configuration: undefined,
+      metadata: undefined,
+    });
+    const first = await stream.next();
+    const queuedId =
+      first.value?.payload?.$case === 'task' ? first.value.payload.value.id : undefined;
+    expect(queuedId).toBeDefined();
+
+    const started = Date.now();
+    const cancelled = await client.cancelTask({ tenant: '', id: queuedId!, metadata: undefined });
+    expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+    expect(Date.now() - started).toBeLessThan(2000);
+    for await (const _ of stream) {
+      // drain
+    }
+
+    // The parked task is untouched, and the queued one never ran.
+    const done = await send(client, answerWith(parked, { type: 'approve' }));
+    expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+    expect(readFileSync(target, 'utf8')).toBe('written');
+    expect(existsSync(queuedTarget)).toBe(false);
+  }, 10_000);
+
+  it('a gated call arriving after a cancel is refused, never parked', async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const started = vi.fn();
+    const model = new ScriptedModel(async (messages) => {
+      if (!ToolMessage.isInstance(messages[messages.length - 1])) {
+        started();
+        await held;
+      }
+      return writer(target)(messages);
+    });
+    const base = await start(config(model));
+    const client = await clientFor(base);
+    const stream = client.sendMessageStream({
+      tenant: '',
+      message: message([text('please write it')], { optIn: true }),
+      configuration: undefined,
+      metadata: undefined,
+    });
+    const first = await stream.next();
+    const taskId =
+      first.value?.payload?.$case === 'task' ? first.value.payload.value.id : undefined;
+    await vi.waitFor(() => expect(started).toHaveBeenCalled());
+    const cancelling = client.cancelTask({ tenant: '', id: taskId!, metadata: undefined });
+    // Wait until the server has taken the cancel (the task reads CANCELED while the run is still
+    // held in the model), and only then let the model ask for the write.
+    await vi.waitFor(async () => {
+      const task = await client.getTask({ tenant: '', id: taskId!, historyLength: 0 });
+      expect(task.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+    });
+    release();
+    const cancelled = await cancelling;
+    expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+    const states: string[] = [];
+    for await (const event of stream) {
+      if (event.payload?.$case === 'statusUpdate') {
+        states.push(TaskState[event.payload.value.status!.state]);
+      }
+    }
+    expect(states).not.toContain('TASK_STATE_INPUT_REQUIRED');
+    expect(existsSync(target)).toBe(false);
+  }, 10_000);
 });

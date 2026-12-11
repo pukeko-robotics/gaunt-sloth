@@ -121,14 +121,13 @@ function baseConfig(model: ScriptedModel, extra: object): GthConfig {
 }
 
 /** A served gth whose model writes `target`, at `manual`, so the write is gated there. */
-async function servedRemote(): Promise<string> {
+async function servedRemote(
+  step: Step = callOnce('write_file', { path: target, content: 'remote' })
+): Promise<string> {
   const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
-  const remote = baseConfig(
-    new ScriptedModel(callOnce('write_file', { path: target, content: 'remote' })),
-    {
-      commands: { api: { filesystem: 'all', approvals: 'manual' } },
-    }
-  );
+  const remote = baseConfig(new ScriptedModel(step), {
+    commands: { api: { filesystem: 'all', approvals: 'manual' } },
+  });
   const server = await startA2AServer(remote, 0);
   servers.push(server);
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -235,5 +234,74 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
     } finally {
       await runner.cleanup();
     }
+  });
+
+  it('answers each remote round once: a resumed tool body does not send an earlier answer again', async () => {
+    const { A2AClientWrapper } = await import('#src/modules/a2a/A2AClientWrapper.js');
+    const file1 = join(workDir, 'remote-1.txt');
+    const file2 = join(workDir, 'remote-2.txt');
+    // The remote writes file1, then file2: two rounds of the same remote task.
+    const remoteStep: Step = (messages) => {
+      const results = messages.filter((m) => ToolMessage.isInstance(m)).length;
+      if (results >= 2) return new AIMessage('remote done');
+      return new AIMessage({
+        content: '',
+        tool_calls: [
+          {
+            name: 'write_file',
+            args: { path: results === 0 ? file1 : file2, content: 'remote' },
+            id: `remote-call-${results}-${Math.random()}`,
+          } satisfies ToolCall,
+        ],
+      });
+    };
+    const sendRaw = vi.spyOn(A2AClientWrapper.prototype, 'sendRaw');
+    try {
+      const s = await callingSession(await servedRemote(remoteStep), (p) =>
+        p.args.path === file1 ? 'approve' : 'reject'
+      );
+      try {
+        await s.runner.processMessages([new HumanMessage('ask the remote agent')]);
+        expect(s.asked.filter((p) => p.origin?.kind === 'remote-agent')).toHaveLength(2);
+        expect(readFileSync(file1, 'utf8')).toBe('remote');
+        expect(existsSync(file2)).toBe(false);
+        // The task, one answer per round, and nothing resent when the body re-ran for round two.
+        expect(sendRaw).toHaveBeenCalledTimes(3);
+      } finally {
+        await s.runner.cleanup();
+      }
+    } finally {
+      sendRaw.mockRestore();
+    }
+  });
+});
+
+describe('GS2-125 — the decisions the client sends', () => {
+  const requests = [{ id: 'call-a' }];
+
+  it('echoes the id of the request each decision answers', async () => {
+    const { decisionsFor } = await import('#src/tools/A2AAgentTool.js');
+    expect(decisionsFor({ decisions: [{ type: 'approve' }] }, requests)).toEqual([
+      { id: 'call-a', type: 'approve' },
+    ]);
+    expect(decisionsFor({ decisions: [{ type: 'reject', message: 'no' }] }, requests)).toEqual([
+      { id: 'call-a', type: 'reject', message: 'no' },
+    ]);
+  });
+
+  // Fail closed: a resume value this session did not shape as one decision per call refuses.
+  it.each([
+    ['nothing', undefined],
+    ['no decisions', {}],
+    ['an empty list', { decisions: [] }],
+    ['too many decisions', { decisions: [{ type: 'approve' }, { type: 'approve' }] }],
+    ['an unknown type', { decisions: [{ type: 'yes' }] }],
+    ['a null decision', { decisions: [null] }],
+    ['a list instead of an object', [{ type: 'approve' }]],
+  ])('turns %s into a refusal, never an approval', async (_name, answer) => {
+    const { decisionsFor } = await import('#src/tools/A2AAgentTool.js');
+    const sent = decisionsFor(answer, requests) as { id?: string; type: string }[];
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toEqual(expect.objectContaining({ id: 'call-a', type: 'reject' }));
   });
 });
