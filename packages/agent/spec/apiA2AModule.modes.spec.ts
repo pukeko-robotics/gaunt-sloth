@@ -760,6 +760,23 @@ describe('GS2-125 — a decision is bound to the call it answers', () => {
     expect(existsSync(file2)).toBe(false);
   });
 
+  it("a follow-up reusing the task-creating message's messageId is not read, even with the right id", async () => {
+    const base = await start(config(new ScriptedModel(writer(target))));
+    const client = await clientFor(base);
+    const creating = message([text('please write it')], { optIn: true });
+    const parked = await send(client, creating);
+    expect(parked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    const id = parkedRequest(parked)!.actionRequests[0].id;
+
+    const reused = await send(
+      client,
+      rawAnswer(parked, [{ id, type: 'approve' }], creating.messageId)
+    );
+    expect(reused.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+    expect(statusText(reused)).toContain('already received');
+    expect(existsSync(target)).toBe(false);
+  });
+
   it.each([
     ['a decision with no id', () => [{ type: 'approve' }], 'does not name the call'],
     [
