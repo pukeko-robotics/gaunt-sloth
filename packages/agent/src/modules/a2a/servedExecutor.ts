@@ -4,7 +4,7 @@
  *
  * ## Built on the runner, not on the bare agent
  *
- * Every run goes through a {@link GthAgentRunner}, the same class that drives `gth chat`, `code`
+ * Every run goes through a `GthAgentRunner`, the same class that drives `gth chat`, `code`
  * and `exec`. Its approval gate (`decideToolApproval`) is the one place that applies, in order:
  * the live rung, the deny list, the hardline floor, the allow list and escalate entries, the rater
  * at `assisted`/`auto`, and only then a person. The three approval modes are three answers to that
@@ -114,7 +114,7 @@ const principalOf = (ctx: RequestContext): string => ctx.context?.user?.userName
 /** Who answers a gated call in one task. See the module docs. */
 export type ServedApprovalMode = 'headless' | 'caller' | 'bypass';
 
-/** The part of {@link GthAgentRunner} the served executor drives. */
+/** The part of `GthAgentRunner` the served executor drives. */
 export type ServedRunner = Pick<
   GthAgentRunner,
   | 'setToolApprovalCallback'
