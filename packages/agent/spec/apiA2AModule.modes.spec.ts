@@ -524,6 +524,62 @@ describe('GS2-125 — cancel', () => {
     expect(answerOf(next)).toBe('just talking');
   });
 
+  it("cancels a parked subagent child's approval and frees the subagent slot", async () => {
+    const childTarget = join(workDir, 'child.txt');
+    const child = new ScriptedModel(writer(childTarget));
+    // The parent hands its own message to the child as the task, then reports the result.
+    const parent = new ScriptedModel((messages) => {
+      const last = messages[messages.length - 1];
+      if (ToolMessage.isInstance(last)) return new AIMessage(`parent got: ${String(last.content)}`);
+      return new AIMessage({
+        content: '',
+        tool_calls: [
+          {
+            name: 'gth_subagent',
+            args: { subagent: 'helper', task: lastHuman(messages) },
+            id: `call-sub-${Math.random()}`,
+          } satisfies ToolCall,
+        ],
+      });
+    });
+    const { createResolvers } = await import('#src/resolvers.js');
+    const resolvers = await import('#src/resolvers.js');
+    const childConfig = config(child);
+    const spy = vi.spyOn(resolvers, 'createResolvers').mockImplementation((options) =>
+      createResolvers({
+        ...options,
+        resolveSubagentProfile: async () =>
+          ({ config: childConfig, ownLayer: { layer: 'profile-own' } }) as never,
+      })
+    );
+    try {
+      const base = await start(
+        config(parent, undefined, {
+          subagents: [{ name: 'helper', profile: 'helper-profile', description: 'Does tasks.' }],
+        })
+      );
+      const client = await clientFor(base);
+      const parked = await send(client, message([text('please write it')], { optIn: true }));
+      expect(parked.status?.state).toBe(TaskState.TASK_STATE_INPUT_REQUIRED);
+      expect(parkedRequest(parked)!.actionRequests[0].description).toBe(
+        'Requested by the subagent helper.'
+      );
+      const cancelled = await client.cancelTask({ tenant: '', id: parked.id, metadata: undefined });
+      expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+      expect(existsSync(childTarget)).toBe(false);
+
+      // Same caller, so the same lane and runner: a held slot would refuse this dispatch.
+      const childCallsBefore = child.calls.length;
+      const next = await send(client, message([text('hello')], { optIn: true }));
+      expect(next.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+      expect(child.calls.length).toBeGreaterThan(childCallsBefore);
+      expect(answerOf(next)).toContain('just talking');
+      expect(answerOf(next)).not.toContain('still running');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('stops a running task the way Esc does', async () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
