@@ -70,7 +70,15 @@ export function apiCommand(
     )
     .addHelpText(
       'after',
-      '\n' + 'Examples:\n' + '  $ gth api a2a\n' + '  $ gth api a2a --port 4100\n'
+      '\n' +
+        'Settings live in commands.api.a2a: token (a literal, { "fromEnv": "NAME" } or\n' +
+        '{ "fromCommand": [...] }), publicUrl, and approvalMode. A call that needs approval ends\n' +
+        'its task as failed unless the caller opts in to answering it (the card names the\n' +
+        'extension); approvalMode "bypass" approves it instead, and needs a token or a verify hook.\n' +
+        '\n' +
+        'Examples:\n' +
+        '  $ gth api a2a\n' +
+        '  $ gth api a2a --port 4100\n'
     )
     .action(async (options: { port?: number; host?: string }) => {
       try {

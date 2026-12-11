@@ -1890,8 +1890,9 @@ gaunt-sloth-api [ag-ui] [--port <port>] [--host <host>] [--cors-origin <origin>]
   error instead of a server quietly running the wrong configuration.
 - `-h, --help` – Usage, the flags, and the precedence rules.
 
-`ag-ui` is the only api-type and is the default, so `gaunt-sloth-api` on its own is the same as
-`gaunt-sloth-api ag-ui`. A flag the server does not recognise is refused rather than ignored.
+`ag-ui` is the default api-type, so `gaunt-sloth-api` on its own is the same as
+`gaunt-sloth-api ag-ui`; `gaunt-sloth-api a2a` starts the [A2A server](#api-a2a) instead. A flag
+the server does not recognise is refused rather than ignored.
 
 ```bash
 gaunt-sloth-api ag-ui --port 4000 --config ./.gsloth.config.json
@@ -2001,6 +2002,159 @@ curl -X POST http://localhost:3000/agents/default/run \
   -H 'Content-Type: application/json' \
   -H 'Accept: text/event-stream' \
   -d '{"threadId":"t1","messages":[{"role":"user","content":"Hello","id":"1"}]}'
+```
+
+## api a2a
+
+> **Experimental.** A2A support may change in future releases.
+
+Serve the Gaunt Sloth agent as an [A2A](https://a2a-protocol.org/) agent, so another agent (an ADK
+agent, or another gth with an [`a2aAgents`](configuration/mcp.md#a2a-agent-to-agent-protocol-support-experimental)
+entry) can hand it tasks.
+
+```bash
+gth api a2a [--port <port>] [--host <host>]
+```
+
+To serve it to another agent on this machine with a token kept in your keyring, store the token
+once, point the config at it, and start the server:
+
+```bash
+secret-tool store --label='gth a2a token' service gth-a2a
+```
+
+```json
+{
+  "commands": {
+    "api": {
+      "port": 4100,
+      "a2a": {
+        "token": { "fromCommand": ["secret-tool", "lookup", "service", "gth-a2a"] }
+      }
+    }
+  }
+}
+```
+
+```bash
+gth api a2a
+```
+
+The server prints the address it bound and the card URL,
+`http://127.0.0.1:4100/.well-known/agent-card.json`. Callers send `Authorization: Bearer <token>`.
+How `fromCommand` and `fromEnv` resolve is described under
+[credentials by reference](configuration/mcp.md#credentials-by-reference).
+
+### Endpoints
+
+| Path | What it is |
+|------|------------|
+| `/.well-known/agent-card.json` | The agent card. Public, so a caller can read how to authenticate. |
+| `/a2a/jsonrpc` | The JSON-RPC binding. |
+| `/a2a/rest` | The HTTP+JSON binding. |
+
+The card names these two at the address the server actually bound, or at
+`commands.api.a2a.publicUrl` when set. A2A 1.0 and 0.3 are served on the same URLs: a request with
+no `A2A-Version` header, or a 0.x one, gets the 0.3 card and protocol, which is what an ADK agent
+speaks. Streaming (`message/stream`), cancel and resubscribe are supported.
+
+### Who may call it
+
+`commands.api.a2a` holds the server's own settings:
+
+- `token` – The bearer token callers must present. A literal, `{ "fromEnv": "NAME" }` or
+  `{ "fromCommand": [...] }`, resolved once at startup; a reference that fails stops the start
+  without printing the value. A missing or wrong token gets `401`.
+- `verify` – A function that decides who a request comes from, instead of `token`, from a
+  [JavaScript config](configuration/providers.md#javascript-configuration). It returns
+  `{ principal: { id } }` to accept the request, or `null` to refuse it with `401`. It needs
+  `securitySchemes` (A2A 1.0 form), so the card declares what the function checks.
+- `authorize` – A function called with `{ principal, request }` on every request but the card
+  fetch, before any task starts. Anything but `true` refuses the request with `403`.
+- `publicUrl` – The base URL callers use, when it is not the bound address (a proxy in front, or a
+  wildcard bind).
+- `approvalMode` – Who answers a call that needs approval. See below.
+
+The server binds `127.0.0.1` by default. **It refuses to start on any other address unless
+`token` or `verify` is set**, and on `0.0.0.0` or `::` it also needs `publicUrl`, since a card
+naming `0.0.0.0` reaches nothing.
+
+```js
+// .gsloth.config.mjs: callers identified by an API key header
+export async function configure() {
+  return {
+    commands: {
+      api: {
+        a2a: {
+          verify: (request) =>
+            request.headers['x-api-key'] === process.env.TEAM_KEY ? { principal: { id: 'team' } } : null,
+          securitySchemes: {
+            apiKey: { apiKeySecurityScheme: { location: 'header', name: 'X-Api-Key' } },
+          },
+        },
+      },
+    },
+  };
+}
+```
+
+### Approvals
+
+The approval level of the serving config decides which calls need approval, as in any command.
+`approvalMode` decides who answers them:
+
+- `headless` (the default) – nobody on the server is asked. A call that would need a person ends
+  the task as `failed`, naming the call. A client that opts in to answering approvals (below)
+  answers its own task's calls instead.
+- `bypass` – the server approves them. Refused at startup without `token` or `verify`.
+
+The server has no shell tool. The full rules are in
+[Shell tool & approvals → A served agent: `gth api a2a`](guides/shell-tool-and-approvals.md#a-served-agent-gth-api-a2a).
+
+**Answering approvals from your own client.** The card lists the extension
+`https://github.com/pukeko-robotics/gaunt-sloth/a2a/extensions/caller-approvals/v1`. Name it in a
+message's `extensions` (or in the `A2A-Extensions` header) and a gated call parks the task at
+`input-required` instead of failing it. The status message carries one data part:
+
+```json
+{
+  "actionRequests": [{ "id": "…", "name": "write_file", "args": { "path": "notes.md" } }],
+  "reviewConfigs": [{ "actionName": "write_file", "allowedDecisions": ["approve", "reject"] }]
+}
+```
+
+Answer with a message on the same task carrying a data part with one decision per request, each
+echoing its request's `id`: `{ "decisions": [{ "id": "…", "type": "approve" }] }`, or
+`"type": "reject"` with an optional `"message"`. An approval covers that one call only. A decision
+with a missing or earlier `id`, the wrong number of decisions, or a `messageId` the task has already
+received is not applied: the task stays at `input-required` and shows the request again. A gth
+`a2aAgents` tool does all of this for you.
+
+### Conversations
+
+Each caller has its own conversations: a task continues the conversation of its `contextId`, and
+two callers using the same `contextId` never see each other's. One caller's running task, or a
+call it left waiting for approval, holds up only that caller's later tasks. Cancelling a task
+stops it, including one waiting for approval.
+
+### Options
+
+- `--port <port>` – Port to listen on: `--port`, then `commands.api.port`, then `3000`.
+- `--host <host>` – Interface to bind: `--host`, then `commands.api.host`, then `127.0.0.1`.
+
+The standalone server takes the same flags: `gaunt-sloth-api a2a --port 4100 --config <path>`.
+
+### Examples
+
+```bash
+# Serve on this machine only, with no authentication
+gth api a2a --port 4100
+
+# Serve to the network: needs commands.api.a2a.token (or verify) and publicUrl
+gth api a2a --host 0.0.0.0 --port 4100
+
+# Read the card
+curl http://127.0.0.1:4100/.well-known/agent-card.json -H 'A2A-Version: 1.0'
 ```
 
 ## models

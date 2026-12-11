@@ -236,15 +236,45 @@ credential by reference rather than as a literal:
 }
 ```
 
-- `{ "fromEnv": "NAME" }` reads the environment variable `NAME`.
-- `{ "fromCommand": ["program", "arg", ...] }` runs the program with those arguments, without a
-  shell and with a 10-second timeout, and uses its output with trailing whitespace trimmed.
-- A plain string is sent as is.
+### Credentials by reference
 
-The value is resolved when the session starts, and a `fromCommand` runs once per process. An unset
-variable, a command that fails, times out or prints nothing, stops the session with an error naming
-the header and the reference, never the value. `gth config print` shows a reference as written and
-hides every literal header value.
+A header value here, and the server token `commands.api.a2a.token` of
+[`gth api a2a`](../COMMANDS.md#api-a2a), can each be one of:
+
+- `{ "fromEnv": "NAME" }` – the environment variable `NAME`.
+- `{ "fromCommand": ["program", "arg", ...] }` – the output of that program, run with those
+  arguments, without a shell and with a 10-second timeout, with trailing whitespace trimmed.
+- A plain string, used as is.
+
+The value is resolved when the session (or the server) starts, and a `fromCommand` runs once per
+process. An unset variable, or a command that fails, times out or prints nothing, stops the start
+with an error naming the setting and the reference, never the value. `gth config print` shows a
+reference as written and hides every literal header value.
+
+To keep a token in the GNOME keyring, store it once (`secret-tool` prompts for the value, so it
+never lands in your shell history):
+
+```bash
+secret-tool store --label='My agent' service my-agent
+```
+
+then read it back with `fromCommand`, as in the `X-Api-Key` header above:
+`{ "fromCommand": ["secret-tool", "lookup", "service", "my-agent"] }`. The macOS Keychain's
+`security` tool and a Windows credential store read from PowerShell take the same shape: a program
+and its arguments that print the secret.
+
+### Approvals the remote agent asks for
+
+When the remote agent is a served gth ([`gth api a2a`](../COMMANDS.md#api-a2a)), a session that
+asks you for approvals (`chat`, `code`) offers to answer the remote agent's approvals too. A call
+the remote agent needs approved then comes to this session's approval gate, and when you are asked,
+the prompt names the remote agent: approving runs the call there, refusing reports the refusal back
+to it. Your
+allow list and saved grants do not answer it, and nothing you answer is remembered for the next
+call, because it is a tool on the other machine. A session that cannot ask anyone (`gth api ag-ui`)
+does not offer, so the remote agent decides by its own approval mode.
+
+### Where the headers may go
 
 By default the headers go to whichever URLs the agent's card names. To keep them on known hosts,
 list the origins that may receive them:

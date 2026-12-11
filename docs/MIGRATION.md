@@ -575,9 +575,11 @@ object to write instead. The fields are listed in
 1. **The default is `assisted` everywhere**, interactive or not, and it does not vary with the
    configured model. Clearly-safe commands run without a prompt, and each gated command costs one
    rater model call. To confirm every command yourself instead, set `"approvals": "write"`.
-2. **Where there is nobody to ask, an escalation exits non-zero.** A CI run, a one-shot
-   `gth exec` or a server fails loudly — printing the command, its rating and the reason — rather
-   than continuing without the command. Declare what the pipeline may run in `approvals.allow`,
+2. **Where there is nobody to ask, an escalation exits non-zero.** A CI run or a one-shot
+   `gth exec` fails loudly — printing the command, its rating and the reason — rather than
+   continuing without the command. The API servers have no shell tool: `gth api ag-ui` runs its
+   other tools without asking, and `gth api a2a` ends a task that needs approval as `failed` unless
+   the caller answers. Declare what the pipeline may run in `approvals.allow`,
    which is checked before the rater and therefore never escalates.
 
 See [Shell tool & approvals](guides/shell-tool-and-approvals.md).

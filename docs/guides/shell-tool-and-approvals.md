@@ -181,8 +181,8 @@ terminal you still have to decide in.
 - **attack** — the command's own structure shows something hostile: it goes after a credential for
   its own sake, escalates privilege, installs persistence, impersonates a hostname, or hides what it
   really runs. This one **ends the run** instead of asking. In an interactive session you first get
-  a red banner (below); where there is nobody to ask — CI, a one-shot `gth exec`, a server — the run
-  simply ends. If the command is legitimate and you need it regularly, put it in `approvals.allow`
+  a red banner (below); where there is nobody to ask — CI, a one-shot `gth exec` — the run simply
+  ends. (The API servers have no shell tool.) If the command is legitimate and you need it regularly, put it in `approvals.allow`
   (below) — that list is checked before the rater. That holds only inside the project: for a
   command whose working directory is outside it, the allow list is not consulted, so the command
   is rated and halts whatever it lists.
@@ -844,11 +844,16 @@ length-checked when the config loads, so one that cannot compile is an error you
 
 ## Non-interactive runs
 
-Where there is nobody to ask — CI, a one-shot `gth exec`, a server — an escalation is not a prompt:
-the run **exits non-zero**, printing the command, its rating and the reason. It never waits, and it
-never times out into an approval. Declare what the pipeline is allowed to run (these entries apply
-only to commands that run inside the project; one whose working directory is outside it stops the
-run below `bypass`, whatever these entries say):
+Where there is nobody to ask — CI, a one-shot `gth exec` — an escalation is not a prompt: the run
+**exits non-zero**, printing the command, its rating and the reason. It never waits, and it never
+times out into an approval. The two API servers differ, and neither has a shell tool:
+`gth api ag-ui` asks nobody, and its approval level does not hold back its other tools, so they run
+without asking; `gth api a2a` ends a task that needs approval as `failed`, unless the caller answers
+(see [the next section](#a-served-agent-gth-api-a2a)).
+
+Declare what the pipeline is allowed to run (these entries apply only to commands that run inside
+the project; one whose working directory is outside it stops the run below `bypass`, whatever these
+entries say):
 
 ```json
 {
@@ -863,6 +868,27 @@ run below `bypass`, whatever these entries say):
   "commands": { "exec": { "builtInTools": { "run_shell_command": { "enabled": true } } } }
 }
 ```
+
+## A served agent: `gth api a2a`
+
+A served agent has no shell tool, so the rater and the `attack` check, which judge shell commands,
+take no part. The approval level of the serving config (`commands.api.approvals`, or `approvals`)
+still decides which tools need approval: at `manual` everything but reading, at `write` everything
+but reading and writing files, at `assisted` and `auto` nothing. Your deny list refuses and your
+allow list approves first, as everywhere. `commands.api.a2a.approvalMode` decides who answers the
+rest:
+
+| Mode | A call that needs approval |
+|------|---------------------------|
+| `headless` (default), caller does not opt in | Nobody is asked. The task ends as `failed`, naming the call, and nothing runs. |
+| `headless` (default), caller opts in | The task waits at `input-required` until the caller approves or refuses that one call. |
+| `bypass` | Approved by the server. Refused at startup unless `commands.api.a2a.token` or `verify` is set. |
+
+A caller's answer covers that one call: nothing is remembered for the next one, and nothing is
+written to your allow list. How a client opts in and answers is in
+[`gth api a2a` → Approvals](../COMMANDS.md#approvals). A gth session calling a served gth through
+`a2aAgents` opts in when it can ask you; see
+[approvals the remote agent asks for](../configuration/mcp.md#approvals-the-remote-agent-asks-for).
 
 ## What an approved command can see
 

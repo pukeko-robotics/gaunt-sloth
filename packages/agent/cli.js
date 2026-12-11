@@ -64,6 +64,11 @@ Options:
                          discovery from the working directory rather than falling back to it.
   -h, --help             Show this message.
 
+a2a settings live in commands.api.a2a: token (a literal, { "fromEnv": "NAME" } or
+{ "fromCommand": [...] }), publicUrl, and approvalMode. A call that needs approval ends its task
+as failed unless the caller opts in to answering it (the card names the extension);
+approvalMode "bypass" approves it instead, and needs a token or a verify hook.
+
 Port precedence: --port, then commands.api.port from the config file, then ${DEFAULT_PORT}.
 Host precedence: --host, then commands.api.host from the config file, then 127.0.0.1.
 CORS origin precedence: --cors-origin, then commands.api.cors.allowOrigin from the config file.
