@@ -256,12 +256,10 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
       new MemorySaver()
     );
     try {
-      const failure = await runner
-        .processMessages([new HumanMessage('ask the remote agent')])
-        .then(
-          () => undefined,
-          (error: unknown) => error
-        );
+      const failure = await runner.processMessages([new HumanMessage('ask the remote agent')]).then(
+        () => undefined,
+        (error: unknown) => error
+      );
       expect(failure).toBeInstanceOf(NonInteractiveEscalationError);
       const error = failure as InstanceType<typeof NonInteractiveEscalationError>;
       expect(error.remoteAgent).toBe('remote');
