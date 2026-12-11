@@ -2111,24 +2111,60 @@ The approval level of the serving config decides which calls need approval, as i
 The server has no shell tool. The full rules are in
 [Shell tool & approvals → A served agent: `gth api a2a`](guides/shell-tool-and-approvals.md#a-served-agent-gth-api-a2a).
 
-**Answering approvals from your own client.** The card lists the extension
-`https://github.com/pukeko-robotics/gaunt-sloth/a2a/extensions/caller-approvals/v1`. Name it in a
-message's `extensions` (or in the `A2A-Extensions` header) and a gated call parks the task at
-`input-required` instead of failing it. The status message carries one data part:
+A client can answer its own task's approvals instead. See
+[Caller-answered approvals](#caller-answered-approvals). A gth `a2aAgents` tool does this for you.
+
+### Caller-answered approvals
+
+An A2A extension any client can implement, so that a gated call waits for the client's answer
+instead of failing the task. It has no effect under `approvalMode: bypass`.
+
+**URI:** `https://github.com/pukeko-robotics/gaunt-sloth/a2a/extensions/caller-approvals/v1`
+
+**Activation.** The card declares the extension under `capabilities.extensions`, with
+`required: false`. The client opts in per message, by listing the URI in either of two places:
+
+- the message's `extensions` field;
+- the `A2A-Extensions` request header.
+
+A message that does neither gets `headless`.
+
+**Request.** A gated call parks the task at `input-required`. The status message carries one data
+part:
 
 ```json
 {
-  "actionRequests": [{ "id": "…", "name": "write_file", "args": { "path": "notes.md" } }],
+  "actionRequests": [
+    { "id": "3f1c…", "name": "write_file", "args": { "path": "notes.md" }, "description": "…" }
+  ],
   "reviewConfigs": [{ "actionName": "write_file", "allowedDecisions": ["approve", "reject"] }]
 }
 ```
 
-Answer with a message on the same task carrying a data part with one decision per request, each
-echoing its request's `id`: `{ "decisions": [{ "id": "…", "type": "approve" }] }`, or
-`"type": "reject"` with an optional `"message"`. An approval covers that one call only. A decision
-with a missing or earlier `id`, the wrong number of decisions, or a `messageId` the task has already
-received is not applied: the task stays at `input-required` and shows the request again. A gth
-`a2aAgents` tool does all of this for you.
+- `id` is new each time a call parks.
+- `description` is optional. It is present when a subagent made the call.
+
+**Answer.** Send a message on the same task (same `taskId` and `contextId`) with a new `messageId`.
+It carries a data part with one decision per request, in order, each echoing its request's `id`:
+
+```json
+{ "decisions": [{ "id": "3f1c…", "type": "approve" }] }
+```
+
+- To refuse, send `{ "id": "3f1c…", "type": "reject", "message": "optional reason" }`. Any type
+  other than `approve` is a refusal.
+- An approval covers that one call only. It never grants the tool for later calls.
+
+**Not an answer.** In the following cases the call stays parked and the task stays at
+`input-required`:
+
+- no `decisions` at all;
+- the wrong number of decisions;
+- an `id` that is missing or from an earlier request;
+- a `messageId` the task has already received.
+
+The new status message carries a text part with the reason, followed by the same request data
+part. Correct the answer and send it again.
 
 ### Conversations
 

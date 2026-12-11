@@ -847,8 +847,8 @@ length-checked when the config loads, so one that cannot compile is an error you
 Where there is nobody to ask — CI, a one-shot `gth exec` — an escalation is not a prompt: the run
 **exits non-zero**, printing the command, its rating and the reason. It never waits, and it never
 times out into an approval. The two API servers differ, and neither has a shell tool:
-`gth api ag-ui` asks nobody, and its approval level does not hold back its other tools, so they run
-without asking; `gth api a2a` ends a task that needs approval as `failed`, unless the caller answers
+`gth api ag-ui` asks nobody, so a call its approval level would gate elsewhere (a file write at
+`manual` or `write`, say) runs without asking; `gth api a2a` ends a task that needs approval as `failed`, unless the caller answers
 (see [the next section](#a-served-agent-gth-api-a2a)).
 
 Declare what the pipeline is allowed to run (these entries apply only to commands that run inside
@@ -886,7 +886,7 @@ rest:
 
 A caller's answer covers that one call: nothing is remembered for the next one, and nothing is
 written to your allow list. How a client opts in and answers is in
-[`gth api a2a` → Approvals](../COMMANDS.md#approvals). A gth session calling a served gth through
+[`gth api a2a` → Caller-answered approvals](../COMMANDS.md#caller-answered-approvals). A gth session calling a served gth through
 `a2aAgents` opts in when it can ask you; see
 [approvals the remote agent asks for](../configuration/mcp.md#approvals-the-remote-agent-asks-for).
 

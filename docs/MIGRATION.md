@@ -578,7 +578,7 @@ object to write instead. The fields are listed in
 2. **Where there is nobody to ask, an escalation exits non-zero.** A CI run or a one-shot
    `gth exec` fails loudly — printing the command, its rating and the reason — rather than
    continuing without the command. The API servers have no shell tool: `gth api ag-ui` runs its
-   other tools without asking, and `gth api a2a` ends a task that needs approval as `failed` unless
+   tools without asking, even a file write at `manual` or `write`, and `gth api a2a` ends a task that needs approval as `failed` unless
    the caller answers. Declare what the pipeline may run in `approvals.allow`,
    which is checked before the rater and therefore never escalates.
 

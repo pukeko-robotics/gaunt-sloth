@@ -800,9 +800,11 @@ export async function startAgUiServer(
       // fulfil — the encoder below would forward it as a `TOOL_CALL_RESULT`, and the client would
       // hold a failed result for the tool it is about to run. That alone breaks client tools.
       // (2) It drains pending approval interrupts through the runner's own gate, which DECIDES them
-      // (bypass → allow-list → rater → a human callback that defaults to reject); this server
-      // leaves such a graph parked, and changing that is a decision about approvals, not about
-      // overflow. (3) It drives one runner-owned thread, where this handler rotates a checkpoint
+      // (bypass → allow-list → rater → a human callback that defaults to reject); this server's
+      // agent is built for the `api` command, which answers no approvals, so no approval interrupt
+      // is wired and a call the rung would gate elsewhere (a file write at manual or write) runs
+      // unprompted — measured under GS2-125. Changing that is a decision about approvals, not
+      // about overflow. (3) It drives one runner-owned thread, where this handler rotates a checkpoint
       // thread per fresh run and pins the suspended one for a resume — and it has no entry point
       // for a client resume at all (`streamWithEventsResume` with the client's value and queued
       // messages). Routing would mean a runner per toolset, a per-request thread API and a new
