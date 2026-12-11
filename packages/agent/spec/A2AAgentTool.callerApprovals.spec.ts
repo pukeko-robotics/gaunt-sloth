@@ -133,19 +133,21 @@ async function servedRemote(
   return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 }
 
-/** A `gth code` session at `manual` whose model asks the remote agent once. */
+/** A calling session (`gth code` at `manual` unless told otherwise) whose model asks the remote agent once. */
 async function callingSession(
   agentUrl: string,
-  answer: (p: PendingToolInterrupt) => 'approve' | 'reject'
+  answer: (p: PendingToolInterrupt) => 'approve' | 'reject',
+  command: 'code' | 'chat' = 'code',
+  rung: 'manual' | 'write' | 'assisted' | 'auto' | 'bypass' = 'manual'
 ) {
   const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
   const { createResolvers } = await import('#src/resolvers.js');
   const model = new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' }));
   const runner = new GthAgentRunner(vi.fn(), createResolvers());
   await runner.init(
-    'code',
+    command,
     baseConfig(model, {
-      approvals: 'manual',
+      approvals: rung,
       builtInTools: { run_shell_command: false },
       a2aAgents: { remote: { agentId: 'remote', agentUrl } },
     }),
@@ -235,6 +237,33 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
       await runner.cleanup();
     }
   });
+
+  /**
+   * Andrew's ruling (GS2-125, "Who answers a remote agent's approval in the calling session"): a
+   * remote agent's request prompts an interactive calling session at EVERY local rung, `bypass`
+   * included, and only the person's answer decides it. The local rung, rater and allow list never
+   * do. Each cell is one command, one rung and one answer; the remote writes only on approve.
+   */
+  const RUNGS = ['manual', 'write', 'assisted', 'auto', 'bypass'] as const;
+  const MATRIX = (['chat', 'code'] as const).flatMap((command) =>
+    RUNGS.flatMap((rung) =>
+      (['approve', 'reject'] as const).map((answer) => ({ command, rung, answer }))
+    )
+  );
+  it.each(MATRIX)(
+    '$command at $rung, answered $answer: the remote write prompts, and runs only if approved',
+    async ({ command, rung, answer }) => {
+      const s = await callingSession(await servedRemote(), () => answer, command, rung);
+      try {
+        await s.runner.processMessages([new HumanMessage('ask the remote agent')]);
+        const remote = s.asked.filter((p) => p.origin?.kind === 'remote-agent');
+        expect(remote.map((p) => [p.name, p.origin?.name])).toEqual([['write_file', 'remote']]);
+        expect(existsSync(target)).toBe(answer === 'approve');
+      } finally {
+        await s.runner.cleanup();
+      }
+    }
+  );
 
   it('a session with no one to ask fails closed, naming the remote agent and no allow entry', async () => {
     const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');

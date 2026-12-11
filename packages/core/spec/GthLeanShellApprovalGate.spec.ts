@@ -239,6 +239,43 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
     expect(executed).toEqual(['echo hi']); // resumed: the approved command actually ran
   });
 
+  /**
+   * GS2-125 — a shell call a REMOTE agent asked this session to answer goes to the person even
+   * where this session's own shortcuts would settle a local one: the `bypass` rung and a `safe`
+   * rating. Those judge this machine's shell, and the call runs on another machine (Andrew's
+   * ruling, recorded in GS2-125). Decided directly, because a served gth has no shell tool to
+   * raise such a request; another A2A server implementing the extension could.
+   */
+  it.each([
+    { rung: 'bypass', why: 'the bypass shortcut' },
+    { rung: 'assisted', why: 'a safe rating' },
+  ] as const)('GS2-125: a remote shell call goes to the person, not $why', async ({ rung }) => {
+    const verdict = { outcome: 'safe', reason: 'harmless' };
+    rateShellCommandMock.mockResolvedValue(verdict);
+    mapVerdictToActionMock.mockReturnValue({ action: 'approve', verdict });
+    const runner = await makeRunner([], { approvals: rung } as Partial<GthConfig>);
+    const human = vi.fn(async (): Promise<ToolApprovalDecision> => ({
+      type: 'reject',
+      message: 'not here',
+    }));
+    runner.setToolApprovalCallback(human);
+    const decide = (
+      runner as unknown as {
+        decideToolApproval(tool: PendingToolInterrupt): Promise<ToolApprovalDecision>;
+      }
+    ).decideToolApproval.bind(runner);
+
+    const decision = await decide({
+      name: 'run_shell_command',
+      args: { command: 'ls -la' },
+      origin: { kind: 'remote-agent', name: 'remote', taskId: 'task-1' },
+    } as unknown as PendingToolInterrupt);
+
+    expect(human).toHaveBeenCalledTimes(1);
+    expect(rateShellCommandMock).not.toHaveBeenCalled();
+    expect(decision.type).toBe('reject');
+  });
+
   it('reject: the tool never executes, the model observes the rejection and the run ends cleanly', async () => {
     const runner = await makeRunner(['rm -rf ~/things']);
     runner.setToolApprovalCallback(

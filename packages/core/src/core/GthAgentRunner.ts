@@ -2172,14 +2172,21 @@ export class GthAgentRunner {
     // `SubagentInterruptOrigin.kind`). It runs on another machine, so nothing this session holds
     // about its own tools describes it: its allow list and grants are not consulted, an answer to it
     // records nothing sticky, and a `cwd` it names is not looked up on this filesystem.
+    //
+    // **And it is always gated: it goes to a person at every local rung, `bypass` included.** The
+    // remote asked only because its own gate wanted a person; this session's rung, its `bypass`
+    // shortcut, its rater and its allow list all judge this machine's tools, so none of them may
+    // answer it (Andrew's ruling, recorded in GS2-125). The rung check below is therefore skipped
+    // for it, and so are the `bypass` and rater approvals further down. A session with no one to
+    // ask stops at the end, naming the remote agent.
     const remote = tool.origin?.kind === 'remote-agent';
 
     // (0) Does the rung IN FORCE gate this tool at all? Same shared predicate the agent built the
     // interrupt from, asked about this one call, so the wiring and the decision cannot disagree.
     // Scope `once`, so nothing is written to any allow-list: this is not a grant, it is the absence
-    // of a gate.
+    // of a gate. Never asked about a remote call, which is gated whatever the rung.
     const { gateShell } = resolveShellApprovalGate(this.config ?? undefined, this.command);
-    if (!isToolGatedAtRung({ toolName: tool.name, rung: approvals.rung, gateShell })) {
+    if (!remote && !isToolGatedAtRung({ toolName: tool.name, rung: approvals.rung, gateShell })) {
       return this.stage(record, 'not-gated', { type: 'approve', scope: 'once' });
     }
     // [[TUI-C27]] — [[EXT-81]]'s surviving observable: what the gate's own parser made of the
@@ -2291,7 +2298,7 @@ export class GthAgentRunner {
     // prompting or rating. Scope `once` so nothing is written to the allow-list (the bypass is
     // intentionally ephemeral and reversible). The hardline floor is NOT bypassed here — it is
     // enforced at exec time in GthDevToolkit.executeCommand regardless of this decision.
-    if (isShellCommand && approvals.rung === 'bypass') {
+    if (isShellCommand && approvals.rung === 'bypass' && !remote) {
       return this.stage(record, 'bypass', { type: 'approve', scope: 'once' });
     }
 
@@ -2440,7 +2447,13 @@ export class GthAgentRunner {
     // is the SAME one `mapVerdictToAction` applies, so both arms below floor exactly where the
     // shell does and nowhere else: `bypass` and the two deterministic rungs consult neither the
     // rater nor a preflight, and at those rungs the human is asked regardless.
-    if (isRatedRung(approvals.rung) && escalatedBy === undefined && safetyVerdict === undefined) {
+    // A remote call is never rated here: the rater judges this machine's tools.
+    if (
+      !remote &&
+      isRatedRung(approvals.rung) &&
+      escalatedBy === undefined &&
+      safetyVerdict === undefined
+    ) {
       // **The SUBJECT is what splits the two arms, not a second reading of the tool name.**
       // `approvalSubjectFor` returns `kind: 'shell'` under exactly the condition `isShellCommand`
       // states, so branching on the discriminant says the same thing once instead of twice — and
