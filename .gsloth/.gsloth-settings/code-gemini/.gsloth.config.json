@@ -2,7 +2,7 @@
   "$schema": "https://gauntsloth.app/schema/v2/gsloth-config.schema.json",
   "llm": {
     "type": "google-genai",
-    "model": "gemini-3.8-flash"
+    "model": "gemini-4-carbon"
   },
   "consoleLevel": "ERROR",
   "prompts": {
