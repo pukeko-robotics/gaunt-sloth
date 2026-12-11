@@ -77,6 +77,9 @@ const BOOT_TIMEOUT_MS = 25000;
 const CELL_TIMEOUT_MS = 60000;
 const EXIT_TIMEOUT_MS = 5000;
 const CLEANUP_TIMEOUT_MS = 30000;
+/** The cancel cell's model wait, and the bound its cancel must return inside. */
+const MODEL_WAIT_MS = 30000;
+const STOPPED_WITHIN_MS = 10000;
 const BANNER = /A2A server listening at http:\/\/127\.0\.0\.1:(\d+)/;
 const ENV_NAME = 'GS2_125_E2E_AGENT_AUTHORIZATION';
 const SERVED_ENV_NAME = 'GS2_125_E2E_SERVED_TOKEN';
@@ -183,6 +186,12 @@ const answerOf = (task: Task) =>
     .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
     .join('');
 
+/** The text one streamed artifact update carries. */
+const textOf = (update: { artifact?: { parts?: Task['artifacts'][number]['parts'] } }) =>
+  (update.artifact?.parts ?? [])
+    .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
+    .join('');
+
 /**
  * A `gth code` session whose model asks the remote agent once, with this `a2aAgents` entry. Every
  * call this session itself is asked about is approved, except as `answer` says for a remote one.
@@ -271,7 +280,7 @@ describe('GS2-125 e2e — the gaunt-sloth-api a2a bin, over HTTP', () => {
   }, CLEANUP_TIMEOUT_MS);
 
   /**
-   * Spawn `gaunt-sloth-api a2a --port 0` on a config with the `fake` provider and a token given by
+   * Spawn `gaunt-sloth-api a2a` on a free port, with a config with the `fake` provider and a token given by
    * `fromCommand`, and return its base URL once the banner names the port.
    */
   async function serve(token: string, responses: string[], sleepMs = 0): Promise<string> {
@@ -333,7 +342,7 @@ describe('GS2-125 e2e — the gaunt-sloth-api a2a bin, over HTTP', () => {
       expect(answerOf(task)).toBe('the served answer');
 
       const states: string[] = [];
-      let streamed = '';
+      const updates: { text: string; append: boolean; lastChunk: boolean }[] = [];
       for await (const event of client.sendMessageStream({
         tenant: '',
         message: userMessage('again'),
@@ -344,13 +353,23 @@ describe('GS2-125 e2e — the gaunt-sloth-api a2a bin, over HTTP', () => {
           states.push(TaskState[event.payload.value.status!.state]);
         }
         if (event.payload?.$case === 'artifactUpdate') {
-          streamed += (event.payload.value.artifact?.parts ?? [])
-            .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
-            .join('');
+          const update = event.payload.value;
+          updates.push({
+            text: textOf(update),
+            append: update.append,
+            lastChunk: update.lastChunk,
+          });
         }
       }
       expect(states.at(-1)).toBe('TASK_STATE_COMPLETED');
-      expect(streamed).toContain('the served answer');
+      // The answer streams as it is written: more than one text delta before the final chunk,
+      // every delta after the first appended, and together they spell the answer.
+      const deltas = updates.filter((u) => !u.lastChunk);
+      expect(deltas.length).toBeGreaterThan(1);
+      expect(deltas.slice(1).every((u) => u.append)).toBe(true);
+      expect(deltas.map((u) => u.text).join('')).toBe('the served answer');
+      // The final chunk replaces them with the whole answer.
+      expect(updates.at(-1)).toEqual({ text: 'the served answer', append: false, lastChunk: true });
     },
     CELL_TIMEOUT_MS
   );
@@ -377,8 +396,10 @@ describe('GS2-125 e2e — the gaunt-sloth-api a2a bin, over HTTP', () => {
   it(
     'cancels a running task',
     async () => {
-      // The fake model waits this long before each answer, which leaves the task running.
-      const base = await serve('e2e-cancel-token', ['too late'], 4000);
+      // The fake model waits this long before each answer, which leaves the task running. The
+      // cancel returns once the run has let go of its lane, so it returning well inside this wait
+      // is what shows the run was stopped rather than left to finish behind a CANCELED status.
+      const base = await serve('e2e-cancel-token', ['too late'], MODEL_WAIT_MS);
       const client = await sdkClient(base, { Authorization: 'Bearer e2e-cancel-token' });
       const stream = client.sendMessageStream({
         tenant: '',
@@ -390,15 +411,22 @@ describe('GS2-125 e2e — the gaunt-sloth-api a2a bin, over HTTP', () => {
       const taskId =
         first.value?.payload?.$case === 'task' ? first.value.payload.value.id : undefined;
       expect(taskId).toBeDefined();
-      const cancelled = await client.cancelTask({ tenant: '', id: taskId!, metadata: undefined });
-      expect(cancelled.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
+      const cancelled = await Promise.race([
+        client.cancelTask({ tenant: '', id: taskId!, metadata: undefined }),
+        sleep(STOPPED_WITHIN_MS).then(() => 'the cancel waited on a run that kept going' as const),
+      ]);
+      expect(cancelled).not.toBe('the cancel waited on a run that kept going');
+      expect((cancelled as Task).status?.state).toBe(TaskState.TASK_STATE_CANCELED);
       const states: string[] = [];
+      let answered = '';
       for await (const event of stream) {
         if (event.payload?.$case === 'statusUpdate') {
           states.push(TaskState[event.payload.value.status!.state]);
         }
+        if (event.payload?.$case === 'artifactUpdate') answered += textOf(event.payload.value);
       }
       expect(states).not.toContain('TASK_STATE_COMPLETED');
+      expect(answered).not.toContain('too late');
       const after = await client.getTask({ tenant: '', id: taskId!, historyLength: 0 });
       expect(after.status?.state).toBe(TaskState.TASK_STATE_CANCELED);
     },

@@ -236,6 +236,45 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
     }
   });
 
+  it('a session with no one to ask fails closed, naming the remote agent and no allow entry', async () => {
+    const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
+    const { NonInteractiveEscalationError } =
+      await import('@gaunt-sloth/core/core/shell/approvalStop.js');
+    const { createResolvers } = await import('#src/resolvers.js');
+    const agentUrl = await servedRemote();
+    const runner = new GthAgentRunner(vi.fn(), createResolvers());
+    await runner.init(
+      'exec',
+      baseConfig(new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' })), {
+        approvals: {
+          mode: 'manual',
+          allow: [{ type: 'tool', matcher: 'exact', pattern: 'a2a_agent_remote' }],
+        },
+        builtInTools: { run_shell_command: false },
+        a2aAgents: { remote: { agentId: 'remote', agentUrl } },
+      }),
+      new MemorySaver()
+    );
+    try {
+      const failure = await runner
+        .processMessages([new HumanMessage('ask the remote agent')])
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      expect(failure).toBeInstanceOf(NonInteractiveEscalationError);
+      const error = failure as InstanceType<typeof NonInteractiveEscalationError>;
+      expect(error.remoteAgent).toBe('remote');
+      expect(error.message).toContain('Requested by the remote agent: remote');
+      expect(error.message).toContain("remote agent's own approvals configuration");
+      expect(error.allowEntry).toBeUndefined();
+      expect(error.message).not.toContain('approvals.allow entry');
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      await runner.cleanup();
+    }
+  });
+
   it('answers each remote round once: a resumed tool body does not send an earlier answer again', async () => {
     const { A2AClientWrapper } = await import('#src/modules/a2a/A2AClientWrapper.js');
     const file1 = join(workDir, 'remote-1.txt');

@@ -265,14 +265,19 @@ and its arguments that print the secret.
 
 ### Approvals the remote agent asks for
 
-When the remote agent is a served gth ([`gth api a2a`](../COMMANDS.md#api-a2a)), a session that
-asks you for approvals (`chat`, `code`) offers to answer the remote agent's approvals too. A call
-the remote agent needs approved then comes to this session's approval gate, and when you are asked,
-the prompt names the remote agent: approving runs the call there, refusing reports the refusal back
-to it. Your
-allow list and saved grants do not answer it, and nothing you answer is remembered for the next
-call, because it is a tool on the other machine. A session that cannot ask anyone (`gth api ag-ui`)
-does not offer, so the remote agent decides by its own approval mode.
+When the remote agent is a served gth ([`gth api a2a`](../COMMANDS.md#api-a2a)), the `a2aAgents`
+tool offers to answer the remote agent's approvals in every command except `gth api ag-ui`. A call
+the remote agent needs approved then comes to this session's approval gate. Your allow list and
+saved grants do not answer it, and nothing you answer is remembered for the next call, because it is
+a tool on the other machine.
+
+- **In `chat` and `code`**, when you are asked, the prompt names the remote agent: approving runs
+  the call there, refusing reports the refusal back to it.
+- **In a one-shot run (`exec`, `ask`, `pr`, `review`)** there is no one to ask, so the run stops
+  with an error naming the call and the remote agent. To let such calls run unattended, allow them
+  in the remote agent's own `approvals` configuration.
+- **Under `gth api ag-ui`** the tool does not offer, so the remote agent decides by its own approval
+  mode.
 
 ### Where the headers may go
 

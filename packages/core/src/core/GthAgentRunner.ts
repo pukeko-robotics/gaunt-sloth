@@ -2957,7 +2957,10 @@ export class GthAgentRunner {
         subject,
         // [[EXT-201]] — an out-of-project call names both directories and gets no allow entry,
         // derived or general: `allowlistApplies` above is false for it, so none could match.
-        outOfProject
+        outOfProject,
+        // GS2-125 — a remote agent's call names that agent, and gets no allow entry for the same
+        // reason: `allowlistApplies` is false for a remote call too.
+        remote ? tool.origin?.name : undefined
       );
     }
 

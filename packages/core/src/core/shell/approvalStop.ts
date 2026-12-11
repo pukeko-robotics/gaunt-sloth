@@ -343,6 +343,15 @@ const BYPASS_LAST_RESORT =
   `the prompts and the halt for every command in the run.`;
 
 /**
+ * GS2-125 — the recovery for a call a remote agent asked this session to answer. It names neither
+ * this session's `approvals.allow`, which is never consulted for a remote call, nor `bypass`.
+ */
+const REMOTE_AGENT_REMEDY =
+  `The call would run on the remote agent's machine, so this session's approvals.allow does not ` +
+  `answer it. To let such calls run unattended, allow them in the remote agent's own approvals ` +
+  `configuration.`;
+
+/**
  * [[EXT-199]]/[[EXT-201]] — **where a shell call was going to run, when that is outside the
  * project.** Both paths are realpath-resolved by `core/shell/cwd`: `cwd` is the directory the
  * command would have run in, `projectDir` is the session's startup work directory
@@ -595,6 +604,14 @@ export class NonInteractiveEscalationError extends ApprovalStopError {
    */
   readonly outOfProject: OutOfProjectCwd | undefined;
 
+  /**
+   * GS2-125 — the `a2aAgents` id of the remote agent that asked for this call, when the call was
+   * lifted from a served gth rather than made here. Its presence withholds {@link allowEntry}:
+   * this session's `approvals.allow` is never consulted for another machine's tool, so an entry
+   * would be one the reader could paste and watch change nothing.
+   */
+  readonly remoteAgent: string | undefined;
+
   constructor(
     command: string,
     outcome?: string,
@@ -603,7 +620,8 @@ export class NonInteractiveEscalationError extends ApprovalStopError {
     negotiation?: string,
     allowEntry?: string,
     subject?: ApprovalSubject,
-    outOfProject?: OutOfProjectCwd
+    outOfProject?: OutOfProjectCwd,
+    remoteAgent?: string
   ) {
     const parts: ApprovalStopPart[] = [
       // [[EXT-115]] — the lead sentence takes NO branch: it is already kind-neutral and true of a
@@ -611,10 +629,15 @@ export class NonInteractiveEscalationError extends ApprovalStopError {
       { kind: 'own', text: 'Approval required, but this session has no one to ask.' },
       ...subjectParts(command, subject),
     ];
+    if (remoteAgent !== undefined) {
+      parts.push({ kind: 'value', label: 'Requested by the remote agent', text: remoteAgent });
+    }
     if (outcome) parts.push({ kind: 'value', label: 'Rating', text: outcome });
     if (reason) parts.push({ kind: 'value', label: 'Reason', text: reason });
     if (negotiation) parts.push({ kind: 'block', text: negotiation });
-    if (outOfProject) {
+    if (remoteAgent !== undefined) {
+      parts.push({ kind: 'own', text: REMOTE_AGENT_REMEDY });
+    } else if (outOfProject) {
       // [[EXT-201]] — checked FIRST, so neither the allow-entry branch nor the general example can
       // be reached for a call the allow list is never consulted for. The combination with an
       // escalate entry is decided here too; see `outOfProjectParts` for why both are named.
@@ -669,7 +692,8 @@ export class NonInteractiveEscalationError extends ApprovalStopError {
     this.negotiation = negotiation;
     // [[EXT-201]] — withheld from the FIELD as well as the message: out of project it is not an
     // entry that "would let this command run", which is what the field promises its readers.
-    this.allowEntry = outOfProject ? undefined : allowEntry;
+    this.allowEntry = outOfProject || remoteAgent !== undefined ? undefined : allowEntry;
     this.outOfProject = outOfProject;
+    this.remoteAgent = remoteAgent;
   }
 }
