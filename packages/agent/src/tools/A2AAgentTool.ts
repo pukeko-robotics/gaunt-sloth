@@ -32,6 +32,7 @@ import { z } from 'zod';
 import { A2AClientWrapper, type A2AClientConfig } from '#src/modules/a2a/A2AClientWrapper.js';
 import {
   CALLER_APPROVALS_EXTENSION_URI,
+  decisionsFor,
   type CallerActionRequest,
 } from '#src/modules/a2a/callerApprovals.js';
 import { dataPart, textPart } from '#src/modules/a2a/parts.js';
@@ -64,36 +65,6 @@ interface RemoteExchange {
 
 /** How many calls' exchanges are kept for replay. Older ones are long finished. */
 const MAX_KEPT_EXCHANGES = 100;
-
-/**
- * The decisions to send for a round, from the value the session's drain loop resumed the interrupt
- * with. Only `type`, a rejection's `message`, and the `id` of the request each decision answers go
- * to the remote agent: the id binds the decision to the call this session was shown (see
- * `callerApprovals.ts`). Anything that is not one decision per request is answered with refusals,
- * so a malformed resume can never approve a call.
- *
- * Exported for its spec only.
- * @internal
- */
-export function decisionsFor(answer: unknown, requests: readonly { id?: unknown }[]): unknown[] {
-  const idOf = (index: number) =>
-    typeof requests[index]?.id === 'string' ? { id: requests[index].id as string } : {};
-  const decisions = (answer as { decisions?: unknown } | undefined)?.decisions;
-  if (Array.isArray(decisions) && decisions.length === requests.length) {
-    return decisions.map((d, index) => {
-      const decision = d as { type?: unknown; message?: unknown } | null;
-      if (decision?.type === 'approve') return { ...idOf(index), type: 'approve' };
-      return typeof decision?.message === 'string'
-        ? { ...idOf(index), type: 'reject', message: decision.message }
-        : { ...idOf(index), type: 'reject' };
-    });
-  }
-  return requests.map((_, index) => ({
-    ...idOf(index),
-    type: 'reject',
-    message: 'The approval answer for this remote call was malformed.',
-  }));
-}
 
 /** Read a result into the exchange: one more round when the task parked, else the outcome. */
 function record(exchange: RemoteExchange, result: Message | Task): void {

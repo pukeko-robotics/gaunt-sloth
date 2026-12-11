@@ -280,7 +280,7 @@ describe('GS2-125 — the decisions the client sends', () => {
   const requests = [{ id: 'call-a' }];
 
   it('echoes the id of the request each decision answers', async () => {
-    const { decisionsFor } = await import('#src/tools/A2AAgentTool.js');
+    const { decisionsFor } = await import('#src/modules/a2a/callerApprovals.js');
     expect(decisionsFor({ decisions: [{ type: 'approve' }] }, requests)).toEqual([
       { id: 'call-a', type: 'approve' },
     ]);
@@ -299,7 +299,7 @@ describe('GS2-125 — the decisions the client sends', () => {
     ['a null decision', { decisions: [null] }],
     ['a list instead of an object', [{ type: 'approve' }]],
   ])('turns %s into a refusal, never an approval', async (_name, answer) => {
-    const { decisionsFor } = await import('#src/tools/A2AAgentTool.js');
+    const { decisionsFor } = await import('#src/modules/a2a/callerApprovals.js');
     const sent = decisionsFor(answer, requests) as { id?: string; type: string }[];
     expect(sent).toHaveLength(1);
     expect(sent[0]).toEqual(expect.objectContaining({ id: 'call-a', type: 'reject' }));

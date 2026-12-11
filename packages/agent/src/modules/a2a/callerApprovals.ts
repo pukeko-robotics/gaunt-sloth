@@ -103,6 +103,36 @@ export function callerApprovalRequest(
   };
 }
 
+/**
+ * The client side: the decisions a gth `a2aAgents` tool sends for one parked round, from the value
+ * its own session's drain loop resumed the lifted interrupt with. Only `type`, a rejection's
+ * `message`, and the `id` of the request each decision answers go to the remote agent; the id
+ * binds the decision to the call the session was shown. Anything that is not one decision per
+ * request is answered with refusals, so a malformed resume can never approve a call.
+ *
+ * @param answer - The resume value.
+ * @param requests - The round's requests, as the remote agent sent them.
+ */
+export function decisionsFor(answer: unknown, requests: readonly { id?: unknown }[]): unknown[] {
+  const idOf = (index: number) =>
+    typeof requests[index]?.id === 'string' ? { id: requests[index].id as string } : {};
+  const decisions = (answer as { decisions?: unknown } | undefined)?.decisions;
+  if (Array.isArray(decisions) && decisions.length === requests.length) {
+    return decisions.map((d, index) => {
+      const decision = d as { type?: unknown; message?: unknown } | null;
+      if (decision?.type === 'approve') return { ...idOf(index), type: 'approve' };
+      return typeof decision?.message === 'string'
+        ? { ...idOf(index), type: 'reject', message: decision.message }
+        : { ...idOf(index), type: 'reject' };
+    });
+  }
+  return requests.map((_, index) => ({
+    ...idOf(index),
+    type: 'reject',
+    message: 'The approval answer for this remote call was malformed.',
+  }));
+}
+
 const UNREADABLE_ANSWER =
   "The caller's answer to this approval could not be read, so the call was refused.";
 
