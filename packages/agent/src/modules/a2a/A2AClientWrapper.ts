@@ -395,6 +395,43 @@ export class A2AClientWrapper {
     }
   }
 
+  /**
+   * GS2-125 — send one message and return the raw result, for the caller-approvals exchange (see
+   * `callerApprovals.ts`): a `Task` parked at `INPUT_REQUIRED` is the case the caller reads.
+   *
+   * @param parts - The message's parts: the task's text, or a follow-up's `decisions` data part.
+   * @param options.extensions - The extension URIs the message names (the opt-in).
+   * @param options.taskId - The task a follow-up answers; with `contextId`, both from that task.
+   */
+  async sendRaw(
+    parts: Part[],
+    options: { extensions?: string[]; taskId?: string; contextId?: string } = {}
+  ): Promise<Message | Task> {
+    const client = await this.clientPromise;
+    const message: Message = {
+      messageId: uuidv4(),
+      contextId: options.contextId ?? '',
+      taskId: options.taskId ?? '',
+      role: Role.ROLE_USER,
+      parts,
+      metadata: undefined,
+      extensions: options.extensions ?? [],
+      referenceTaskIds: [],
+    };
+    const result = await client.sendMessage({
+      tenant: '',
+      message,
+      configuration: undefined,
+      metadata: undefined,
+    });
+    return result as Message | Task;
+  }
+
+  /** The text of a result, as {@link sendMessage} reports it. */
+  static resultText(result: Message | Task): string {
+    return A2AClientWrapper.extractResult(result).text;
+  }
+
   /** Build the outgoing `SendMessageRequest`. The v1.0 data model is generated from the A2A
    * protobufs, so every field is required rather than optional: `role` is the numeric {@link Role}
    * enum (not `'user'`), a text part is `{ content: { $case: 'text', value } }` (not

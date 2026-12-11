@@ -559,7 +559,7 @@ describe('GS2-125 — gth api a2a: a call that needs approval', () => {
           ],
         })
     );
-    const base = await start(config(model));
+    const base = await start(config(model, undefined, { approvals: 'manual' }));
     const task = await send(base, 'write the file');
     expect(task.status?.state).toBe(TaskState.TASK_STATE_FAILED);
     const reason = (task.status?.message?.parts ?? [])
@@ -585,7 +585,7 @@ describe('GS2-125 — gth api a2a: a call that needs approval', () => {
             ],
           })
       );
-      const base = await start(config(model));
+      const base = await start(config(model, undefined, { approvals: 'manual' }));
       const task = await send(base, 'write it');
       expect(task.status?.state).toBe(TaskState.TASK_STATE_FAILED);
       expect(deleteThread).toHaveBeenCalledWith(

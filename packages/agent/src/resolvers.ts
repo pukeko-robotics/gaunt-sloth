@@ -25,7 +25,8 @@ import {
 } from '@gaunt-sloth/core/core/approvals/mcpSubjects.js';
 import { debugLog } from '@gaunt-sloth/core/utils/debugUtils.js';
 import { displayInfo, displayWarning } from '@gaunt-sloth/core/utils/consoleUtils.js';
-import { createA2AAgentTool } from '#src/tools/A2AAgentTool.js';
+import { createA2AAgentTool, type A2AAgentToolOptions } from '#src/tools/A2AAgentTool.js';
+import { commandAnswersApprovals } from '@gaunt-sloth/core/config/shell-policy.js';
 import { resolveSecretRecord } from '@gaunt-sloth/core/config/secretRef.js';
 import { createMcpResourceTools } from '#src/tools/McpResourceTool.js';
 import { prepareMcpTools } from '#src/utils/mcpUtils.js';
@@ -222,7 +223,12 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     }
 
     // 3. Get A2A tools
-    const a2aTools = await getA2ATools(config);
+    // GS2-125 — an `a2aAgents` tool answers a remote agent's approvals in this session only when
+    // this session answers approvals at all; see `A2AAgentTool.ts`.
+    const a2aTools = await getA2ATools(config, {
+      answerRemoteApprovals:
+        commandAnswersApprovals(command) || session?.answersApprovals?.() === true,
+    });
     debugLog(`A2A tools loaded: ${a2aTools.length}`);
     tools.push(...a2aTools);
 
@@ -396,7 +402,10 @@ async function getMcpClient(
  * tool as an unreachable MCP server is: a missing credential is a configuration error the user must
  * see, and an agent silently reached without its credential would only fail later, less clearly.
  */
-async function getA2ATools(config: GthConfig): Promise<StructuredToolInterface[]> {
+async function getA2ATools(
+  config: GthConfig,
+  toolOptions: A2AAgentToolOptions = {}
+): Promise<StructuredToolInterface[]> {
   debugLog('Setting up A2A tools...');
   const tools: StructuredToolInterface[] = [];
 
@@ -419,12 +428,15 @@ async function getA2ATools(config: GthConfig): Promise<StructuredToolInterface[]
       ? await resolveSecretRecord(headers, { labelPrefix: `a2aAgents.${key}.headers` })
       : undefined;
     tools.push(
-      createA2AAgentTool({
-        agentId,
-        agentUrl,
-        ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
-        ...(allowedOrigins ? { allowedOrigins } : {}),
-      })
+      createA2AAgentTool(
+        {
+          agentId,
+          agentUrl,
+          ...(resolvedHeaders ? { headers: resolvedHeaders } : {}),
+          ...(allowedOrigins ? { allowedOrigins } : {}),
+        },
+        toolOptions
+      )
     );
   }
 

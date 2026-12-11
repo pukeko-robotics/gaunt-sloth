@@ -49,11 +49,14 @@ describe('GS2-125 — resolvers resolve a2aAgents headers', () => {
         },
       });
 
-      expect(createA2AAgentToolMock).toHaveBeenCalledWith({
-        agentId: 'peer',
-        agentUrl: 'http://127.0.0.1:1/a2a',
-        headers: { Authorization: 'Bearer resolved-value', 'X-Lit': 'literal' },
-      });
+      expect(createA2AAgentToolMock).toHaveBeenCalledWith(
+        {
+          agentId: 'peer',
+          agentUrl: 'http://127.0.0.1:1/a2a',
+          headers: { Authorization: 'Bearer resolved-value', 'X-Lit': 'literal' },
+        },
+        { answerRemoteApprovals: true }
+      );
       expect(config.a2aAgents?.peer.headers).toEqual({
         Authorization: { fromEnv: ENV_NAME },
         'X-Lit': 'literal',
@@ -65,11 +68,32 @@ describe('GS2-125 — resolvers resolve a2aAgents headers', () => {
 
   it('passes no headers key for an entry without headers', async () => {
     await resolveWith({ plain: { agentId: 'plain', agentUrl: 'http://127.0.0.1:1/a2a' } });
-    expect(createA2AAgentToolMock).toHaveBeenCalledWith({
-      agentId: 'plain',
-      agentUrl: 'http://127.0.0.1:1/a2a',
-    });
+    expect(createA2AAgentToolMock).toHaveBeenCalledWith(
+      { agentId: 'plain', agentUrl: 'http://127.0.0.1:1/a2a' },
+      { answerRemoteApprovals: true }
+    );
   });
+
+  // Lifting a remote approval into a session that answers none would leave it unanswered.
+  it.each([
+    ['code', undefined, true],
+    ['chat', undefined, true],
+    ['api', undefined, false],
+    ['api', { answersApprovals: () => true }, true],
+  ] as const)(
+    'answers remote approvals under %s only when the session answers approvals',
+    async (command, session, expected) => {
+      const { createResolvers } = await import('#src/resolvers.js');
+      const config = {
+        llm: {},
+        a2aAgents: { plain: { agentId: 'plain', agentUrl: 'http://127.0.0.1:1/a2a' } },
+      } as unknown as GthConfig;
+      await createResolvers().resolveTools!(config, command, session as never);
+      expect(createA2AAgentToolMock).toHaveBeenCalledWith(expect.anything(), {
+        answerRemoteApprovals: expected,
+      });
+    }
+  );
 
   it.each([
     ['agentId', { agentUrl: 'http://127.0.0.1:1/a2a' }, 'a2aAgents.peer: agentId must be set'],

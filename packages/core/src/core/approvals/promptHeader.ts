@@ -120,5 +120,9 @@ export function approvalPromptHeader(
  */
 function actor(pending: Pick<PendingToolInterrupt, 'origin'>): string {
   const name = pending.origin ? identifier(pending.origin.name) : '';
-  return name ? `The subagent ${name}` : 'The agent';
+  if (!name) return 'The agent';
+  // GS2-125 — a request lifted from a served agent over A2A names that agent, not a subagent.
+  return pending.origin?.kind === 'remote-agent'
+    ? `The remote agent ${name}`
+    : `The subagent ${name}`;
 }

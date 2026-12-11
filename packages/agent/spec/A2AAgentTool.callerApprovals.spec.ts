@@ -1,0 +1,239 @@
+/**
+ * GS2-125 Task 3 — the gth client half of caller-answered approvals: a `gth code` session's
+ * `a2aAgents` tool calls a served gth, the served agent's gated call appears in the calling
+ * session's own approval prompt naming the remote agent, and the answer decides it there.
+ *
+ * Both sides are real: a `GthAgentRunner` with the production resolvers on the calling side, and
+ * `startA2AServer` over HTTP on the other. Only the two models are scripted.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Server } from 'node:http';
+import { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import {
+  AIMessage,
+  HumanMessage,
+  ToolMessage,
+  type BaseMessage,
+  type ToolCall,
+} from '@langchain/core/messages';
+import type { StructuredToolInterface } from '@langchain/core/tools';
+import { MemorySaver } from '@langchain/langgraph';
+import type { GthConfig } from '@gaunt-sloth/core/config.js';
+import type { PendingToolInterrupt } from '@gaunt-sloth/core/core/types.js';
+import { peekProjectDir, setProjectDir } from '@gaunt-sloth/core/utils/systemUtils.js';
+
+vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@gaunt-sloth/core/utils/consoleUtils.js')>()),
+  display: vi.fn(),
+  displayInfo: vi.fn(),
+  displayWarning: vi.fn(),
+  displayError: vi.fn(),
+  displaySuccess: vi.fn(),
+  displayDebug: vi.fn(),
+  defaultStatusCallback: vi.fn(),
+}));
+
+type Step = (messages: BaseMessage[]) => AIMessage;
+
+class ScriptedModel extends BaseChatModel {
+  calls: BaseMessage[][] = [];
+  constructor(private readonly step: Step) {
+    super({});
+  }
+  _llmType(): string {
+    return 'scripted';
+  }
+  bindTools(_tools: StructuredToolInterface[]): unknown {
+    return this;
+  }
+  async _generate(messages: BaseMessage[]) {
+    this.calls.push(messages);
+    const message = this.step(messages);
+    const text = typeof message.content === 'string' ? message.content : '';
+    return { generations: [{ message, text }] };
+  }
+}
+
+/** Make one call, then report the tool result once it is in the conversation. */
+const callOnce =
+  (name: string, args: Record<string, unknown>): Step =>
+  (messages) => {
+    const last = messages[messages.length - 1];
+    if (ToolMessage.isInstance(last)) return new AIMessage(`result: ${String(last.content)}`);
+    return new AIMessage({
+      content: '',
+      tool_calls: [{ name, args, id: `call-${name}-${Math.random()}` } satisfies ToolCall],
+    });
+  };
+
+let workDir: string;
+let target: string;
+let priorInitCwd: string | undefined;
+let priorProjectDir: string | undefined;
+const servers: Server[] = [];
+
+beforeAll(() => {
+  priorProjectDir = peekProjectDir();
+});
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  workDir = realpathSync(mkdtempSync(join(tmpdir(), 'gs2-125-a2a-client-spec-')));
+  target = join(workDir, 'remote-wrote.txt');
+  priorInitCwd = process.env.INIT_CWD;
+  process.env.INIT_CWD = workDir;
+  setProjectDir(workDir);
+});
+
+afterEach(async () => {
+  await Promise.all(
+    servers.splice(0).map((server) => new Promise<void>((done) => server.close(() => done())))
+  );
+  if (priorInitCwd === undefined) delete process.env.INIT_CWD;
+  else process.env.INIT_CWD = priorInitCwd;
+  rmSync(workDir, { recursive: true, force: true });
+});
+
+afterAll(() => {
+  setProjectDir(priorProjectDir);
+});
+
+function baseConfig(model: ScriptedModel, extra: object): GthConfig {
+  return {
+    llm: model,
+    streamOutput: false,
+    contentSource: 'file',
+    requirementSource: 'file',
+    filesystem: 'all',
+    useColour: false,
+    writeOutputToFile: false,
+    writeBinaryOutputsToFile: false,
+    streamSessionInferenceLog: false,
+    canInterruptInferenceWithEsc: false,
+    includeCurrentDateAfterGuidelines: false,
+    noDefaultPrompts: true,
+    output: { header: 'none' },
+    ...extra,
+  } as unknown as GthConfig;
+}
+
+/** A served gth whose model writes `target`, at `manual`, so the write is gated there. */
+async function servedRemote(): Promise<string> {
+  const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+  const remote = baseConfig(
+    new ScriptedModel(callOnce('write_file', { path: target, content: 'remote' })),
+    {
+      commands: { api: { filesystem: 'all', approvals: 'manual' } },
+    }
+  );
+  const server = await startA2AServer(remote, 0);
+  servers.push(server);
+  return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+}
+
+/** A `gth code` session at `manual` whose model asks the remote agent once. */
+async function callingSession(
+  agentUrl: string,
+  answer: (p: PendingToolInterrupt) => 'approve' | 'reject'
+) {
+  const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
+  const { createResolvers } = await import('#src/resolvers.js');
+  const model = new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' }));
+  const runner = new GthAgentRunner(vi.fn(), createResolvers());
+  await runner.init(
+    'code',
+    baseConfig(model, {
+      approvals: 'manual',
+      builtInTools: { run_shell_command: false },
+      a2aAgents: { remote: { agentId: 'remote', agentUrl } },
+    }),
+    new MemorySaver()
+  );
+  const asked: PendingToolInterrupt[] = [];
+  runner.setToolApprovalCallback(async (pending) => {
+    asked.push(pending);
+    const type = pending.origin ? answer(pending) : 'approve';
+    return type === 'approve' ? { type, scope: 'once' } : { type, message: 'not on my watch' };
+  });
+  return { runner, model, asked };
+}
+
+describe('GS2-125 — a gth session answers a served agent’s approval', () => {
+  it('shows the remote call in its own prompt, naming the remote agent, and an approval runs it', async () => {
+    const { approvalPromptHeader } =
+      await import('@gaunt-sloth/core/core/approvals/promptHeader.js');
+    const s = await callingSession(await servedRemote(), () => 'approve');
+    await s.runner.processMessages([new HumanMessage('ask the remote agent')]);
+    try {
+      const remote = s.asked.find((p) => p.origin);
+      expect(remote).toBeDefined();
+      expect(remote!.name).toBe('write_file');
+      expect(remote!.args).toEqual({ path: target, content: 'remote' });
+      expect(remote!.origin).toEqual(
+        expect.objectContaining({ kind: 'remote-agent', name: 'remote' })
+      );
+      expect(approvalPromptHeader(remote!)).toBe(
+        'The remote agent remote wants to use the write_file tool'
+      );
+      // The calling session holds no grant it could write for another machine's tool.
+      expect(remote!.grantPreview).toBeUndefined();
+      expect(remote!.denyPreview).toBeUndefined();
+      expect(readFileSync(target, 'utf8')).toBe('remote');
+      // The remote run's own answer came back as the tool's result.
+      const lastInput = s.model.calls.at(-1)!;
+      expect(String(lastInput.at(-1)?.content)).toContain('result:');
+    } finally {
+      await s.runner.cleanup();
+    }
+  });
+
+  it('a rejection runs nothing there and is reported back', async () => {
+    const s = await callingSession(await servedRemote(), () => 'reject');
+    const answer = await s.runner.processMessages([new HumanMessage('ask the remote agent')]);
+    try {
+      expect(s.asked.some((p) => p.origin?.kind === 'remote-agent')).toBe(true);
+      expect(existsSync(target)).toBe(false);
+      expect(answer).toContain('not on my watch');
+    } finally {
+      await s.runner.cleanup();
+    }
+  });
+
+  it('an allow entry in the calling session does not answer the remote call', async () => {
+    const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
+    const { createResolvers } = await import('#src/resolvers.js');
+    const agentUrl = await servedRemote();
+    const runner = new GthAgentRunner(vi.fn(), createResolvers());
+    await runner.init(
+      'code',
+      baseConfig(new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' })), {
+        approvals: {
+          mode: 'manual',
+          allow: [
+            { type: 'tool', matcher: 'exact', pattern: 'write_file' },
+            { type: 'tool', matcher: 'exact', pattern: 'a2a_agent_remote' },
+          ],
+        },
+        builtInTools: { run_shell_command: false },
+        a2aAgents: { remote: { agentId: 'remote', agentUrl } },
+      }),
+      new MemorySaver()
+    );
+    const asked: PendingToolInterrupt[] = [];
+    runner.setToolApprovalCallback(async (pending) => {
+      asked.push(pending);
+      return { type: 'reject', message: 'asked, and refused' };
+    });
+    try {
+      await runner.processMessages([new HumanMessage('ask the remote agent')]);
+      // The local call to the tool was allowed by the list; the remote write still asked.
+      expect(asked.map((p) => [p.name, p.origin?.kind])).toEqual([['write_file', 'remote-agent']]);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      await runner.cleanup();
+    }
+  });
+});

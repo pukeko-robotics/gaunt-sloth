@@ -41,13 +41,15 @@
  *
  * ## How the agent runs
  *
- * One agent, built at startup under the `api` command with `answersApprovals: true` (see
- * `GthAgentInitOptions.answersApprovals` for why that is an option and not a new command). Runs go
- * through `GthServedExecutor`, which fails a task closed when the agent asks for a gated call. A
- * `gth_subagent` child inherits `answersApprovals`, so its gated calls are lifted to this agent and
- * fail the task the same way.
+ * One `GthAgentRunner` per principal, built under the `api` command with `answersApprovals: true`
+ * (see `GthAgentInitOptions.answersApprovals` for why that is an option and not a new command).
+ * The first is built at startup, so a broken configuration fails then. Runs go through
+ * `GthServedExecutor`, where the approval modes, cancel, streaming and the thread mapping are
+ * described. A `gth_subagent` child inherits `answersApprovals`, so its gated calls are lifted to
+ * the runner and answered the same way as the agent's own.
  *
- * Not yet: approval modes, streaming of intermediate events.
+ * `approvalMode: 'bypass'` is refused at startup without `token` or `verify`, and so, since a
+ * non-loopback bind needs one of them anyway, on any bind without authentication.
  *
  * @experimental A2A support is experimental and may change.
  * @module
@@ -72,7 +74,7 @@ import type {
   A2AServerRequest,
 } from '@gaunt-sloth/core/config/types.js';
 import { resolveSecretValue } from '@gaunt-sloth/core/config/secretRef.js';
-import { GthLangChainAgent } from '@gaunt-sloth/core/core/GthLangChainAgent.js';
+import { GthAgentRunner } from '@gaunt-sloth/core/core/GthAgentRunner.js';
 import {
   defaultStatusCallback,
   displayError,
@@ -81,6 +83,7 @@ import {
 } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { createResolvers } from '#src/resolvers.js';
 import { GthServedExecutor } from '#src/modules/a2a/servedExecutor.js';
+import { CALLER_APPROVALS_EXTENSION } from '#src/modules/a2a/callerApprovals.js';
 import { SYNTHESISED_AGENT_CARD_VERSION, toSdkAgentCard } from '#src/modules/a2a/agentCard.js';
 import {
   DEFAULT_API_HOST,
@@ -322,8 +325,9 @@ export function buildServedAgentCard(
       { url: `${baseUrl}${A2A_JSONRPC_PATH}`, protocolBinding: 'JSONRPC', protocolVersion: '0.3' },
       { url: `${baseUrl}${A2A_REST_PATH}`, protocolBinding: 'HTTP+JSON', protocolVersion: '0.3' },
     ],
-    // Streaming is served by the SDK from the executor's events; nothing else is.
-    capabilities: { streaming: true },
+    // Streaming is served by the SDK from the executor's events. The one extension is the opt-in
+    // for answering a task's own approvals (see `callerApprovals.ts`).
+    capabilities: { streaming: true, extensions: [{ ...CALLER_APPROVALS_EXTENSION }] },
   };
   delete card.securitySchemes;
   delete card.securityRequirements;
@@ -372,18 +376,36 @@ export async function startA2AServer(
     );
   }
 
+  if (a2a.approvalMode === 'bypass' && auth.kind === 'none') {
+    throw new Error(
+      'Refusing to serve A2A with commands.api.a2a.approvalMode set to bypass and no ' +
+        'authentication: every caller would run the tools on this machine without anyone being asked. ' +
+        'Set commands.api.a2a.token (or a verify hook), or remove approvalMode.'
+    );
+  }
+
   const checkpointer = new MemorySaver();
-  const resolvers = createResolvers();
-  const agent = new GthLangChainAgent(defaultStatusCallback, resolvers);
-  await agent.init(A2A_AGENT_COMMAND, config, checkpointer, { answersApprovals: true });
+  // One runner per principal (see `GthServedExecutor`). Each gets its own resolvers, so its own
+  // subagent slot. Built under `api`, with `answersApprovals`, so the agent interrupts on the
+  // full gated set and the runner's gate decides each call.
+  const createRunner = async () => {
+    const runner = new GthAgentRunner(defaultStatusCallback, createResolvers());
+    try {
+      await runner.init(A2A_AGENT_COMMAND, config, checkpointer, { answersApprovals: true });
+    } catch (error) {
+      await runner.cleanup().catch(() => undefined);
+      throw error;
+    }
+    return runner;
+  };
+  // The first runner is built now, so a configuration that cannot build one fails at startup
+  // rather than on the first request. It serves the first caller.
+  const spareRunner = await createRunner();
   const executor = new GthServedExecutor({
-    agent,
+    createRunner,
     checkpointer,
-    recursionLimit: config.recursionLimit,
-    // Every task end is a turn boundary: it ends a parked subagent child and frees the slot.
-    onTaskEnd: async () => {
-      await resolvers.onTurnBoundary?.();
-    },
+    approvalMode: a2a.approvalMode,
+    spareRunner,
   });
 
   const principals = new WeakMap<Request, A2APrincipal>();
@@ -434,7 +456,7 @@ export async function startA2AServer(
   // From here the agent is built and may hold MCP connections and child processes. Every way out
   // that does not hand back a running server releases them, or the error is printed and the
   // process stays alive on them.
-  const releaseAgent = () => agent.cleanup().catch(() => undefined);
+  const releaseAgent = () => executor.close().catch(() => undefined);
   const server = await new Promise<Server>((resolve, reject) => {
     let settled = false;
     // As in `startAgUiServer`: the listen callback also runs for a bind that failed, so the
@@ -484,7 +506,7 @@ export async function startA2AServer(
   };
 
   server.on('close', () => {
-    void agent.cleanup().catch(() => undefined);
+    void releaseAgent();
   });
 
   displayInfo(`A2A server listening at http://${formatUrlHost(bound.address)}:${bound.port}`);

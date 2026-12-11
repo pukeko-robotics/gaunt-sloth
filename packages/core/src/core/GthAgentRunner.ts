@@ -393,6 +393,14 @@ export interface GthAgentRunnerInitOptions {
    * is the correct thing for it to name, since that is the state the user asked to leave behind.
    */
   threadId?: string;
+
+  /**
+   * GS2-125 — forwarded to the agent's own `answersApprovals` init option (see
+   * `GthAgentInitOptions.answersApprovals`): this runner is driven by a surface that answers
+   * approvals although its command does not, so the agent must interrupt on the full gated set.
+   * Only `true` is expressible; it can widen the gate, never narrow it.
+   */
+  answersApprovals?: true;
 }
 
 /**
@@ -1330,6 +1338,7 @@ export class GthAgentRunner {
       await runWithBackgroundCommands(this.backgroundCommands, () =>
         agent.init(command, configIn, checkpointSaver, {
           displayCommand: options?.displayCommand,
+          ...(options?.answersApprovals === true ? { answersApprovals: true } : {}),
         })
       );
     } finally {
@@ -2159,6 +2168,11 @@ export class GthAgentRunner {
     const command = typeof tool.args?.command === 'string' ? (tool.args.command as string) : null;
     const isShellCommand = tool.name === SHELL_TOOL_NAME && command !== null;
     const approvals = this.sessionApprovals;
+    // GS2-125 — a call a REMOTE agent asked this session to answer (see
+    // `SubagentInterruptOrigin.kind`). It runs on another machine, so nothing this session holds
+    // about its own tools describes it: its allow list and grants are not consulted, an answer to it
+    // records nothing sticky, and a `cwd` it names is not looked up on this filesystem.
+    const remote = tool.origin?.kind === 'remote-agent';
 
     // (0) Does the rung IN FORCE gate this tool at all? Same shared predicate the agent built the
     // interrupt from, asked about this one call, so the wiring and the decision cannot disagree.
@@ -2183,7 +2197,7 @@ export class GthAgentRunner {
     let isOutsideProject = false;
     let startupWorkDir = getStartupWorkDir();
 
-    if (isShellCommand && tool.args?.cwd !== undefined) {
+    if (isShellCommand && !remote && tool.args?.cwd !== undefined) {
       const res = resolveShellCwd(typeof tool.args.cwd === 'string' ? tool.args.cwd : '');
       if (res.kind === 'refused') {
         // Refusal: nonexistent or non-directory cwd runs nothing.
@@ -2367,7 +2381,7 @@ export class GthAgentRunner {
     // approve the command.
     // Inside the project, a grant for `pnpm test` applies in every subdirectory of the project.
     const allowlistApplies =
-      approvals.rung !== 'bypass' && escalatedBy === undefined && !isOutsideProject;
+      approvals.rung !== 'bypass' && escalatedBy === undefined && !isOutsideProject && !remote;
     let safetyVerdict: ShellSafetyVerdict | undefined;
     if (allowlistApplies && rule?.action === 'allow') {
       record.ruleMatch = {
@@ -2962,7 +2976,8 @@ export class GthAgentRunner {
     // afford. Absent exactly where no sticky grant is available — a `catastrophic` outcome (§4.2
     // withdraws the persistent grants for EVERY subject, not only the shell one), or a call nothing
     // would remember — so the prompt never advertises a control that has already been withdrawn.
-    const grant = catastrophic ? undefined : this.stickyGrantFor(subject, effective, hosts);
+    const grant =
+      catastrophic || remote ? undefined : this.stickyGrantFor(subject, effective, hosts);
     const grantPreview = grant ? renderApprovalEntryObject(grant.entry) : undefined;
     // §6 — the same grant in the words the menu's *always approve* control is written in, through
     // the one-liner the §4.7.4 withdrawal notice also uses, so the two cannot describe one grant
@@ -2974,7 +2989,7 @@ export class GthAgentRunner {
     // are available under different conditions and `grant === undefined` is the wrong test for
     // both: a command that does not statically resolve, and every `catastrophic` verdict, have no
     // grant on offer and a perfectly good deny entry.
-    const denyEntry = this.denyEntryFor(subject);
+    const denyEntry = remote ? undefined : this.denyEntryFor(subject);
     const denyPreview = denyEntry ? renderApprovalEntryObject(denyEntry) : undefined;
     const denySummary = denyEntry ? describeApprovalEntry(denyEntry) : undefined;
 

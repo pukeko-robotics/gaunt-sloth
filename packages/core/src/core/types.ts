@@ -473,11 +473,25 @@ export interface GthCompiledGraph {
  * {@link PendingToolInterrupt.origin}.
  */
 export interface SubagentInterruptOrigin {
-  /** The subagent's name, as its `subagents` entry declares it. Shown in the approval prompt. */
+  /**
+   * GS2-125 — `remote-agent` when the request came from another process over A2A: an `a2aAgents`
+   * tool lifted a served agent's caller-answered approval (the `gthRemoteAgent` mark). Absent for
+   * an in-process `gth_subagent` child.
+   *
+   * A remote request is about a tool on ANOTHER machine, so the gate treats it differently in
+   * four places: the prompt names the remote agent; `approvals.allow` entries and grants are not
+   * consulted for it (they describe this machine's tools); an answer to it never records a sticky
+   * grant or refusal; and a shell `cwd` it names is not resolved against this filesystem.
+   */
+  kind?: 'remote-agent';
+  /**
+   * The subagent's name, as its `subagents` entry declares it, or the remote agent's
+   * `a2aAgents` id. Shown in the approval prompt.
+   */
   name: string;
-  /** The child's A2A task id. */
+  /** The child's (or the remote agent's) A2A task id. */
   taskId: string;
-  /** The parent's `gth_subagent` tool-call id the child runs under. */
+  /** The parent's `gth_subagent` (or `a2a_agent_*`) tool-call id the child runs under. */
   parentToolCallId: string;
 }
 

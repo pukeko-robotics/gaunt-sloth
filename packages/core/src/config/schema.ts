@@ -1418,6 +1418,9 @@ const a2aServerSchema = z.object({
       'commands.api.a2a.publicUrl must be an http or https URL.'
     )
     .optional(),
+  // GS2-125 — who answers a gated call. Caller-answered is not a value here: a client opts in per
+  // task, through the card's extension, and gets it whenever the mode is `headless`.
+  approvalMode: z.enum(['headless', 'bypass']).optional(),
 });
 
 const apiCommandSchema = z.object({

@@ -280,7 +280,10 @@ function claimToolCallId(
  * and an origin that names nothing would only make the request look attributed when it is not.
  */
 function readSubagentOrigin(value: unknown): SubagentInterruptOrigin | undefined {
-  const mark = (value as { gthSubagent?: unknown })?.gthSubagent;
+  const local = (value as { gthSubagent?: unknown })?.gthSubagent;
+  // GS2-125 — an `a2aAgents` tool lifting a remote agent's approval marks it `gthRemoteAgent`.
+  const remote = (value as { gthRemoteAgent?: unknown })?.gthRemoteAgent;
+  const mark = local ?? remote;
   if (!mark || typeof mark !== 'object') return undefined;
   const { name, taskId, parentToolCallId } = mark as Record<string, unknown>;
   if (
@@ -293,7 +296,9 @@ function readSubagentOrigin(value: unknown): SubagentInterruptOrigin | undefined
   ) {
     return undefined;
   }
-  return { name, taskId, parentToolCallId };
+  return local === undefined
+    ? { kind: 'remote-agent', name, taskId, parentToolCallId }
+    : { name, taskId, parentToolCallId };
 }
 
 /**

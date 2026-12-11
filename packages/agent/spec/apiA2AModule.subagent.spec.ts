@@ -185,7 +185,7 @@ describe('GS2-125 — a served run gates its gth_subagent child', () => {
     const config = baseConfig({
       llm: parent,
       subagents: [{ name: 'helper', profile: 'helper-profile', description: 'Writes files.' }],
-      commands: { api: { filesystem: 'all' } },
+      commands: { api: { filesystem: 'all', approvals: 'manual' } },
     });
 
     const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
@@ -225,7 +225,7 @@ describe('GS2-125 — a served run gates its gth_subagent child', () => {
     const config = baseConfig({
       llm: parent,
       subagents: [{ name: 'helper', profile: 'helper-profile', description: 'Does tasks.' }],
-      commands: { api: { filesystem: 'all' } },
+      commands: { api: { filesystem: 'all', approvals: 'manual' } },
     });
 
     const { GthAbstractAgent } = await import('@gaunt-sloth/core/core/GthAbstractAgent.js');
