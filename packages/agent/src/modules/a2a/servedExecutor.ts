@@ -43,6 +43,19 @@
  * The context's thread is deleted with it, because a thread parked at an interrupt holds a tool call
  * with no result, and a provider rejects the next message sent on it.
  *
+ * ## Subagents
+ *
+ * A `gth_subagent` child runs inside a task, and its gated call fails that task like the parent's
+ * own. The child is then parked with nobody to answer it, still holding the subagent slot. The CLI
+ * runner frees both at each turn boundary; here every task end is one: after a task ends COMPLETED,
+ * FAILED or CANCELED, or the run throws, and before the next task starts, `onTaskEnd` cancels any
+ * child not yet finished and frees the slot. Without it, every later dispatch on the server would be
+ * refused as "still running".
+ *
+ * **Open, for Task 3's thread-mapping work:** there is one subagent slot per server, shared by every
+ * principal, as there is one served agent. Runs are serialised, so callers never contend for it
+ * mid-task, but it is not per caller.
+ *
  * @experimental A2A support is experimental and may change.
  * @module
  */
@@ -56,6 +69,7 @@ import {
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import type { BaseCheckpointSaver } from '@langchain/langgraph';
 import type { GthAbstractAgent } from '@gaunt-sloth/core/core/GthAbstractAgent.js';
+import { debugLogError } from '@gaunt-sloth/core/utils/debugUtils.js';
 import { getNewRunnableConfig } from '@gaunt-sloth/core/utils/llmUtils.js';
 import { messageText, readText, textPart } from '#src/modules/a2a/parts.js';
 
@@ -80,6 +94,12 @@ export interface GthServedExecutorOptions {
   recursionLimit?: number;
   /** See {@link DEFAULT_MAX_CONTEXTS}. */
   maxContexts?: number;
+  /**
+   * Called after every task, however it ended, before the next task starts: the resolvers'
+   * `onTurnBoundary`, which ends any `gth_subagent` child still parked or running and frees the
+   * subagent slot. See "Subagents" in the module docs.
+   */
+  onTaskEnd?: () => Promise<void>;
 }
 
 /** Consume a stream to its end, discarding what it yields. */
@@ -99,6 +119,7 @@ export class GthServedExecutor implements AgentExecutor {
   private readonly checkpointer: BaseCheckpointSaver;
   private readonly recursionLimit: number | undefined;
   private readonly maxContexts: number;
+  private readonly onTaskEnd: (() => Promise<void>) | undefined;
   /** Conversation threads in least-recently-used order (a `Map` keeps insertion order). */
   private readonly threads = new Map<string, true>();
   private readonly runs = new Map<string, QueuedRun>();
@@ -109,6 +130,16 @@ export class GthServedExecutor implements AgentExecutor {
     this.checkpointer = options.checkpointer;
     this.recursionLimit = options.recursionLimit;
     this.maxContexts = options.maxContexts ?? DEFAULT_MAX_CONTEXTS;
+    this.onTaskEnd = options.onTaskEnd;
+  }
+
+  /** Run `onTaskEnd`. Fail-soft: a cleanup that throws must not change how the task ended. */
+  private async endTask(): Promise<void> {
+    try {
+      await this.onTaskEnd?.();
+    } catch (error) {
+      debugLogError('A2A served task end', error);
+    }
   }
 
   execute = async (ctx: RequestContext, bus: ExecutionEventBus): Promise<void> => {
@@ -133,7 +164,13 @@ export class GthServedExecutor implements AgentExecutor {
 
     const run: QueuedRun = { controller: new AbortController(), cancelled: false };
     this.runs.set(taskId, run);
-    const turn = this.queue.then(() => this.runTask(ctx, bus, run));
+    const turn = this.queue.then(async () => {
+      try {
+        await this.runTask(ctx, bus, run);
+      } finally {
+        await this.endTask();
+      }
+    });
     // The queue only orders runs; one run's failure must not stop the next.
     this.queue = turn.catch(() => undefined);
     try {

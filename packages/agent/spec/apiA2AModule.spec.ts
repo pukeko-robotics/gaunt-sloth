@@ -251,6 +251,25 @@ describe('GS2-125 — gth api a2a: the card', () => {
     expect(card.securitySchemes ?? {}).toEqual({});
   });
 
+  it('picks the card by the SDK version rule: 0.3 up to 1.0 is v0.3, 0.2 and 1.x are v1.0', async () => {
+    // With a token, so the card carries a security scheme: the SDK's own handler, which a request
+    // it does not treat as v0.3 would reach, writes that scheme in its internal form, so only this
+    // server's v1.0 card is byte-for-byte the card a `1.0` request gets.
+    const base = await start(config(answering('hi'), { token: TOKEN }));
+    const cardFor = async (version: string) =>
+      (
+        await fetch(`${base}/.well-known/agent-card.json`, { headers: { 'a2a-version': version } })
+      ).json();
+    const v1 = await cardFor('1.0');
+    const v03 = await cardFor('0.3');
+    // Not vacuous: the two cards differ (the v0.3 card names one primary `url`).
+    expect(v03.url).toBe(`${base}/a2a/jsonrpc`);
+    expect(v1.url).toBeUndefined();
+    expect(await cardFor('0.2')).toEqual(v1);
+    expect(await cardFor('0.9')).toEqual(v03);
+    expect(await cardFor('1.1')).toEqual(v1);
+  });
+
   it('serves the v0.3 card to a request with no A2A-Version header, as an ADK caller sends', async () => {
     const base = await start(config(answering('hi'), { token: TOKEN }));
     const card = await (await fetch(`${base}/.well-known/agent-card.json`)).json();
@@ -490,6 +509,16 @@ describe('GS2-125 — gth api a2a: verify and authorize hooks', () => {
     expect(model.calls).toHaveLength(0);
   });
 
+  it('refuses a verdict whose principal id is empty with 401, instead of reading it as anonymous', async () => {
+    const model = answering('never');
+    const base = await start(
+      config(model, { verify: () => ({ principal: { id: '' } }), securitySchemes: VERIFY_SCHEMES })
+    );
+    expect((await rawPost(base, 'jsonrpc')).status).toBe(401);
+    expect((await legacyPost(base)).status).toBe(401);
+    expect(model.calls).toHaveLength(0);
+  });
+
   it('refuses to start a verify hook with no securitySchemes for the card to declare', async () => {
     const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
     const cfg = config(answering('x'), { verify: () => ({ principal: { id: 'p' } }) });
@@ -565,6 +594,26 @@ describe('GS2-125 — gth api a2a: a call that needs approval', () => {
     } finally {
       deleteThread.mockRestore();
     }
+  });
+});
+
+describe('GS2-125 — servedThreadId', () => {
+  it('gives every distinct (principal, contextId) pair its own thread, whatever the separators', async () => {
+    const { servedThreadId } = await import('#src/modules/a2a/servedExecutor.js');
+    // Pairs that collide under a plain join, or under an encoding that escapes `:` but not `%`.
+    const pairs: [string, string][] = [
+      ['a', 'b:c'],
+      ['a:b', 'c'],
+      ['a:', 'x'],
+      ['a%3A', 'x'],
+      ['a', '%3Ax'],
+      ['a%', '3Ax'],
+      ['anonymous', 'shared'],
+      ['alice', 'shared'],
+      ['', 'anonymous:shared'],
+    ];
+    const ids = pairs.map(([principal, contextId]) => servedThreadId(principal, contextId));
+    expect(new Set(ids).size).toBe(pairs.length);
   });
 });
 

@@ -204,6 +204,31 @@ describe('GS2-125 — redirects are held to the same rule', () => {
     expect(target.seen).toHaveLength(0);
   });
 
+  it('follows exactly 20 redirects and refuses the 21st', async () => {
+    // `/hop/<n>` redirects to `/hop/<n+1>` while n is below `stopAt`, then answers.
+    const chain = (stopAt: number) =>
+      recorder((req, res) => {
+        const n = Number((req.url ?? '').split('/').pop());
+        if (n >= stopAt) return res.end('landed');
+        res.writeHead(302, { location: `/hop/${n + 1}` }).end();
+      });
+    const { fetchWithHeaders } = await import('#src/modules/a2a/A2AClientWrapper.js');
+
+    const twenty = await chain(20);
+    const response = await fetchWithHeaders({ 'X-Api-Key': 'k' })(
+      `http://127.0.0.1:${twenty.port}/hop/0`
+    );
+    expect(await response.text()).toBe('landed');
+    expect(twenty.seen).toHaveLength(21);
+
+    const endless = await chain(Number.POSITIVE_INFINITY);
+    await expect(
+      fetchWithHeaders({ 'X-Api-Key': 'k' })(`http://127.0.0.1:${endless.port}/hop/0`)
+    ).rejects.toThrow('redirected more than 20 times');
+    // The first request and 20 followed hops; the 21st redirect is not followed.
+    expect(endless.seen).toHaveLength(21);
+  });
+
   it('refuses a redirect to a scheme other than http or https', async () => {
     const origin = await redirecting(302, () => 'data:text/plain,forged', 0);
     const { fetchWithHeaders } = await import('#src/modules/a2a/A2AClientWrapper.js');

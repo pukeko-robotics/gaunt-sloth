@@ -74,8 +74,9 @@ export interface A2AServerRequest {
 
 /**
  * GS2-125 — who a request comes from, as a `verify` hook (or the built-in bearer check) decided.
- * `id` names the caller in logs and to the SDK; the rest is whatever the hook wants `authorize`
- * to see.
+ * `id` names the caller in logs and to the SDK, and keys the caller's conversations, so it must
+ * be a non-empty string: a verdict with an empty `id` is refused with 401. The rest is whatever the
+ * hook wants `authorize` to see.
  * @experimental A2A support is experimental and may change.
  */
 export interface A2APrincipal {

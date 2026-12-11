@@ -204,4 +204,57 @@ describe('GS2-125 — a served run gates its gth_subagent child', () => {
     expect(reason).toContain('write_file (from subagent helper)');
     expect(existsSync(target)).toBe(false);
   });
+
+  it('frees the subagent slot and ends the parked child when the task fails, so the next dispatch runs', async () => {
+    const target = join(workDir, 'child-wrote.txt');
+    const firstHuman = (messages: BaseMessage[]) =>
+      String(messages.find((m) => m.getType() === 'human')?.content ?? '');
+    // The child writes when its task says so, and otherwise just answers.
+    const child = new ScriptedModel((messages) =>
+      firstHuman(messages).includes('write')
+        ? callOnce('write_file', { path: target, content: 'must not exist' })(messages)
+        : new AIMessage('the second child ran')
+    );
+    childConfig = baseConfig({ llm: child });
+    // The parent hands its own message to the child as the task, then reports the result.
+    const parent = new ScriptedModel((messages) => {
+      const last = messages[messages.length - 1];
+      if (ToolMessage.isInstance(last)) return new AIMessage(`parent got: ${String(last.content)}`);
+      return call('gth_subagent', { subagent: 'helper', task: firstHuman(messages) });
+    });
+    const config = baseConfig({
+      llm: parent,
+      subagents: [{ name: 'helper', profile: 'helper-profile', description: 'Does tasks.' }],
+      commands: { api: { filesystem: 'all' } },
+    });
+
+    const { GthAbstractAgent } = await import('@gaunt-sloth/core/core/GthAbstractAgent.js');
+    const cleanup = vi.spyOn(GthAbstractAgent.prototype, 'cleanup');
+    try {
+      const { startA2AServer } = await import('#src/modules/apiA2AModule.js');
+      const server = await startA2AServer(config, 0);
+      servers.push(server);
+      const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+
+      const first = await sendTo(base, 'please write the file');
+      expect(first.status?.state).toBe(TaskState.TASK_STATE_FAILED);
+      // The parked child was ended at the task's end: its agent was released. The served agent
+      // itself is only released when the server closes, after this.
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      const childCallsAfterFirst = child.calls.length;
+
+      // A fresh context (sendTo sends no contextId), so nothing carries over but the server.
+      const second = await sendTo(base, 'please say hello');
+      expect(second.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+      expect(child.calls.length).toBeGreaterThan(childCallsAfterFirst);
+      const answer = (second.artifacts?.[0]?.parts ?? [])
+        .map((p) => (p.content?.$case === 'text' ? p.content.value : ''))
+        .join('');
+      expect(answer).toContain('the second child ran');
+      expect(answer).not.toContain('still running');
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      cleanup.mockRestore();
+    }
+  });
 });

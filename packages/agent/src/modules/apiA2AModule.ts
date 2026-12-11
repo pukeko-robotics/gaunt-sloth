@@ -229,7 +229,14 @@ function accessMiddleware(
     } else if (auth.kind === 'verify') {
       try {
         const verdict = await auth.verify(request!);
-        if (!verdict || typeof verdict.principal?.id !== 'string') return unauthorized(res, false);
+        // An empty id is refused, not read as anonymous: conversations are keyed by it.
+        if (
+          !verdict ||
+          typeof verdict.principal?.id !== 'string' ||
+          verdict.principal.id.length === 0
+        ) {
+          return unauthorized(res, false);
+        }
         principal = verdict.principal;
       } catch (error) {
         displayWarning(`A2A verify hook threw, so the request was refused: ${errorText(error)}`);
@@ -366,12 +373,17 @@ export async function startA2AServer(
   }
 
   const checkpointer = new MemorySaver();
-  const agent = new GthLangChainAgent(defaultStatusCallback, createResolvers());
+  const resolvers = createResolvers();
+  const agent = new GthLangChainAgent(defaultStatusCallback, resolvers);
   await agent.init(A2A_AGENT_COMMAND, config, checkpointer, { answersApprovals: true });
   const executor = new GthServedExecutor({
     agent,
     checkpointer,
     recursionLimit: config.recursionLimit,
+    // Every task end is a turn boundary: it ends a parked subagent child and frees the slot.
+    onTaskEnd: async () => {
+      await resolvers.onTurnBoundary?.();
+    },
   });
 
   const principals = new WeakMap<Request, A2APrincipal>();
