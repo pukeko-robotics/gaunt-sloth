@@ -267,17 +267,22 @@ and its arguments that print the secret.
 
 When the remote agent is a served gth ([`gth api a2a`](../COMMANDS.md#api-a2a)), the `a2aAgents`
 tool offers to answer the remote agent's approvals in every command except `gth api ag-ui`. A call
-the remote agent needs approved then always goes to a person in this session. This session's
-approval level (`bypass` included), its rater, its allow list and its saved grants never answer it,
-and nothing you answer is remembered for the next call, because it is a tool on the other machine.
-You are not asked about calls the remote agent's own approval level lets through, and a remote
-agent running with `approvalMode: bypass` never asks.
+the remote agent needs approved then comes to this session:
 
-- **In `chat` and `code`** you are asked every time, and the prompt names the remote agent:
-  approving runs the call there, refusing reports the refusal back to it.
-- **In a one-shot run (`exec`, `ask`, `pr`, `review`)** there is no one to ask, so the run stops
-  with an error naming the call and the remote agent. To let such calls run unattended, allow them
-  in the remote agent's own `approvals` configuration.
+- **At `manual`, `write`, `assisted` and `auto`** it always goes to a person. This session's
+  approval level, its rater, its allow list and its saved grants never answer it, because it is a
+  tool on the other machine, and nothing you answer is remembered for the next call.
+  - In `chat` and `code` you are asked every time, and the prompt names the remote agent:
+    approving runs the call there, refusing reports the refusal back to it.
+  - In a one-shot run (`exec`, `ask`, `pr`, `review`) there is no one to ask, so the run stops
+    with an error naming the call and the remote agent. To let such calls run unattended, allow
+    them in the remote agent's own `approvals` configuration.
+- **At `bypass`** this session approves it without asking, and shows one line naming the remote
+  agent and the call.
+
+You are not asked about calls the remote agent's own approval level lets through, and a remote
+agent running with `approvalMode: bypass` never asks. Under `gth api ag-ui` the tool does not offer,
+so the remote agent decides by its own approval mode.
 - **Under `gth api ag-ui`** the tool does not offer, so the remote agent decides by its own approval
   mode.
 

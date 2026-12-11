@@ -65,6 +65,7 @@ import { renderApprovalEntryObject } from '#src/config/schema.js';
 import { classifyCommand } from '#src/core/shell/arity.js';
 import { describeAbstention } from '#src/core/shell/abstention.js';
 import { normalizeCommand } from '#src/core/shell/normalize.js';
+import { neutralizeToOneLine } from '#src/core/shell/framing.js';
 import {
   ApprovalStopError,
   AttackHaltError,
@@ -2173,12 +2174,14 @@ export class GthAgentRunner {
     // about its own tools describes it: its allow list and grants are not consulted, an answer to it
     // records nothing sticky, and a `cwd` it names is not looked up on this filesystem.
     //
-    // **And it is always gated: it goes to a person at every local rung, `bypass` included.** The
-    // remote asked only because its own gate wanted a person; this session's rung, its `bypass`
-    // shortcut, its rater and its allow list all judge this machine's tools, so none of them may
-    // answer it (Andrew's ruling, recorded in GS2-125). The rung check below is therefore skipped
-    // for it, and so are the `bypass` and rater approvals further down. A session with no one to
-    // ask stops at the end, naming the remote agent.
+    // **And it is always gated: it goes to a person at `manual`, `write`, `assisted` and `auto`.**
+    // The remote asked only because its own gate wanted a person; this session's rung, its rater
+    // and its allow list all judge this machine's tools, so none of them may answer it (Andrew's
+    // ruling, recorded in GS2-125). The rung check below is therefore skipped for it, and so is
+    // the rater. The one exception is this session being at `bypass`, which means "ask me
+    // nothing": step (2) approves it there, and shows a line naming the remote agent and the call
+    // so the approval is not silent. A session with no one to ask stops at the end, naming the
+    // remote agent.
     const remote = tool.origin?.kind === 'remote-agent';
 
     // (0) Does the rung IN FORCE gate this tool at all? Same shared predicate the agent built the
@@ -2298,7 +2301,18 @@ export class GthAgentRunner {
     // prompting or rating. Scope `once` so nothing is written to the allow-list (the bypass is
     // intentionally ephemeral and reversible). The hardline floor is NOT bypassed here — it is
     // enforced at exec time in GthDevToolkit.executeCommand regardless of this decision.
-    if (isShellCommand && approvals.rung === 'bypass' && !remote) {
+    // A remote agent's request is approved here too, whatever the tool (GS2-125), and says so in
+    // one visible line. The names are neutralised: the tool name comes from the other machine.
+    if (remote && approvals.rung === 'bypass') {
+      this.statusUpdate(
+        StatusLevel.WARNING,
+        `Approved without asking (bypass): the remote agent ` +
+          `${neutralizeToOneLine(tool.origin?.name ?? '')} may run ` +
+          `${neutralizeToOneLine(tool.name)}.`
+      );
+      return this.stage(record, 'bypass', { type: 'approve', scope: 'once' });
+    }
+    if (isShellCommand && approvals.rung === 'bypass') {
       return this.stage(record, 'bypass', { type: 'approve', scope: 'once' });
     }
 

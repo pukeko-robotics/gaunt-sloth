@@ -143,7 +143,8 @@ async function callingSession(
   const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
   const { createResolvers } = await import('#src/resolvers.js');
   const model = new ScriptedModel(callOnce('a2a_agent_remote', { message: 'please write it' }));
-  const runner = new GthAgentRunner(vi.fn(), createResolvers());
+  const statusUpdate = vi.fn();
+  const runner = new GthAgentRunner(statusUpdate, createResolvers());
   await runner.init(
     command,
     baseConfig(model, {
@@ -159,7 +160,7 @@ async function callingSession(
     const type = pending.origin ? answer(pending) : 'approve';
     return type === 'approve' ? { type, scope: 'once' } : { type, message: 'not on my watch' };
   });
-  return { runner, model, asked };
+  return { runner, model, asked, statusUpdate };
 }
 
 describe('GS2-125 — a gth session answers a served agent’s approval', () => {
@@ -240,11 +241,11 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
 
   /**
    * Andrew's ruling (GS2-125, "Who answers a remote agent's approval in the calling session"): a
-   * remote agent's request prompts an interactive calling session at EVERY local rung, `bypass`
-   * included, and only the person's answer decides it. The local rung, rater and allow list never
+   * remote agent's request prompts an interactive calling session at `manual`, `write`, `assisted`
+   * and `auto`, and only the person's answer decides it; the local rung, rater and allow list never
    * do. Each cell is one command, one rung and one answer; the remote writes only on approve.
    */
-  const RUNGS = ['manual', 'write', 'assisted', 'auto', 'bypass'] as const;
+  const RUNGS = ['manual', 'write', 'assisted', 'auto'] as const;
   const MATRIX = (['chat', 'code'] as const).flatMap((command) =>
     RUNGS.flatMap((rung) =>
       (['approve', 'reject'] as const).map((answer) => ({ command, rung, answer }))
@@ -259,6 +260,28 @@ describe('GS2-125 — a gth session answers a served agent’s approval', () => 
         const remote = s.asked.filter((p) => p.origin?.kind === 'remote-agent');
         expect(remote.map((p) => [p.name, p.origin?.name])).toEqual([['write_file', 'remote']]);
         expect(existsSync(target)).toBe(answer === 'approve');
+      } finally {
+        await s.runner.cleanup();
+      }
+    }
+  );
+
+  /**
+   * The ruling's amendment: a calling session at `bypass` ("ask me nothing") approves the remote
+   * request without a prompt, and shows one line naming the remote agent and the call.
+   */
+  it.each(['chat', 'code'] as const)(
+    '%s at bypass: the remote write runs without a prompt, and a line names the agent and the call',
+    async (command) => {
+      const s = await callingSession(await servedRemote(), () => 'reject', command, 'bypass');
+      try {
+        await s.runner.processMessages([new HumanMessage('ask the remote agent')]);
+        expect(s.asked.filter((p) => p.origin)).toEqual([]);
+        expect(readFileSync(target, 'utf8')).toBe('remote');
+        const lines = s.statusUpdate.mock.calls.map(([, message]) => String(message));
+        expect(
+          lines.filter((line) => line.includes('the remote agent remote may run write_file'))
+        ).toHaveLength(1);
       } finally {
         await s.runner.cleanup();
       }

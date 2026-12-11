@@ -558,7 +558,7 @@ There is one approvals setting, and it takes the mode name:
 | `write` | Manual, for work that is mostly editing, and like Manual a bounded stretch: the built-in file tools run free inside your working folder. The shell is not confined that way, so shell commands, MCP calls and custom tools still come to you, until you tell it to always allow a command. | no |
 | `assisted` | For everyday, recoverable work: safe commands run, anything riskier comes to you — usually with a line explaining what it does. Gaunt Sloth can still rewrite and delete files in your working folder without asking — "safe" means each action is checked for reaching outside that folder or harming your system, not that nothing changes. | yes |
 | `auto` | For recoverable work you want to keep moving: Auto sends a risky command back to the agent to fix or justify a few times, then asks you. It is not safe — Gaunt Sloth will change and delete things, your deny list still applies, and when it does ask, you are shown the whole argument that led there. | yes |
-| `bypass` | No gate, for a throwaway environment you would not mind losing. Whatever Gaunt Sloth decides to run, runs — nothing is rated and nothing is asked, except a [remote agent's request](../configuration/mcp.md#approvals-the-remote-agent-asks-for); only your refusals still apply, both the ones in your config’s deny list and the ones you saved to this project. | no |
+| `bypass` | No gate, for a throwaway environment you would not mind losing. Whatever Gaunt Sloth decides to run, runs — nothing is rated and nothing is asked (a [remote agent's request](../configuration/mcp.md#approvals-the-remote-agent-asks-for) is approved with a line naming it); only your refusals still apply, both the ones in your config’s deny list and the ones you saved to this project. | no |
 
 <!-- Every row above is a byte-for-byte copy of `APPROVAL_RUNG_DESCRIPTIONS` in
      `packages/core/src/config/shell-policy.ts`. A change to that constant and to the row it
@@ -888,7 +888,7 @@ A caller's answer covers that one call: nothing is remembered for the next one, 
 written to your allow list. How a client opts in and answers is in
 [`gth api a2a` → Caller-answered approvals](../COMMANDS.md#caller-answered-approvals). A gth
 session calling a served gth through `a2aAgents` opts in, and in `chat` and `code` it always asks
-you, whatever its own approval level, `bypass` included; see
+you below `bypass`, whatever the session's rater or allow list would say; see
 [approvals the remote agent asks for](../configuration/mcp.md#approvals-the-remote-agent-asks-for).
 
 ## What an approved command can see

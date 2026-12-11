@@ -240,20 +240,18 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
   });
 
   /**
-   * GS2-125 — a shell call a REMOTE agent asked this session to answer goes to the person even
-   * where this session's own shortcuts would settle a local one: the `bypass` rung and a `safe`
-   * rating. Those judge this machine's shell, and the call runs on another machine (Andrew's
-   * ruling, recorded in GS2-125). Decided directly, because a served gth has no shell tool to
-   * raise such a request; another A2A server implementing the extension could.
+   * GS2-125 — a shell call a REMOTE agent asked this session to answer. Decided directly, because
+   * a served gth has no shell tool to raise such a request; another A2A server implementing the
+   * extension could. Andrew's ruling, recorded in GS2-125: below `bypass` it goes to the person,
+   * even where a `safe` rating would settle a local one, because the rater judges this machine's
+   * shell; at `bypass` it is approved without a prompt, with one line naming the agent and call.
    */
-  it.each([
-    { rung: 'bypass', why: 'the bypass shortcut' },
-    { rung: 'assisted', why: 'a safe rating' },
-  ] as const)('GS2-125: a remote shell call goes to the person, not $why', async ({ rung }) => {
+  const remoteShellDecision = async (rung: 'assisted' | 'auto' | 'bypass') => {
     const verdict = { outcome: 'safe', reason: 'harmless' };
     rateShellCommandMock.mockResolvedValue(verdict);
     mapVerdictToActionMock.mockReturnValue({ action: 'approve', verdict });
-    const runner = await makeRunner([], { approvals: rung } as Partial<GthConfig>);
+    const statusUpdate = vi.fn();
+    const runner = await makeRunner([], { approvals: rung } as Partial<GthConfig>, statusUpdate);
     const human = vi.fn(async (): Promise<ToolApprovalDecision> => ({
       type: 'reject',
       message: 'not here',
@@ -264,16 +262,33 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
         decideToolApproval(tool: PendingToolInterrupt): Promise<ToolApprovalDecision>;
       }
     ).decideToolApproval.bind(runner);
-
     const decision = await decide({
       name: 'run_shell_command',
       args: { command: 'ls -la' },
       origin: { kind: 'remote-agent', name: 'remote', taskId: 'task-1' },
     } as unknown as PendingToolInterrupt);
+    const lines = statusUpdate.mock.calls.map(([, message]) => String(message));
+    return { decision, human, lines };
+  };
 
-    expect(human).toHaveBeenCalledTimes(1);
+  it.each(['assisted', 'auto'] as const)(
+    'GS2-125: at %s a remote shell call goes to the person, not to a safe rating',
+    async (rung) => {
+      const { decision, human } = await remoteShellDecision(rung);
+      expect(human).toHaveBeenCalledTimes(1);
+      expect(rateShellCommandMock).not.toHaveBeenCalled();
+      expect(decision.type).toBe('reject');
+    }
+  );
+
+  it('GS2-125: at bypass a remote shell call is approved without a prompt, and a line names it', async () => {
+    const { decision, human, lines } = await remoteShellDecision('bypass');
+    expect(human).not.toHaveBeenCalled();
     expect(rateShellCommandMock).not.toHaveBeenCalled();
-    expect(decision.type).toBe('reject');
+    expect(decision).toEqual({ type: 'approve', scope: 'once' });
+    expect(
+      lines.filter((line) => line.includes('the remote agent remote may run run_shell_command'))
+    ).toHaveLength(1);
   });
 
   it('reject: the tool never executes, the model observes the rejection and the run ends cleanly', async () => {
