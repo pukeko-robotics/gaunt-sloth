@@ -36,12 +36,12 @@
     "#src/*.js": "./dist/*.js"
   },
   "dependencies": {
-    "@langchain/core": "^1.5.2",
-    "@langchain/langgraph": "^1.7.7",
+    "@langchain/core": "^1.5.4",
+    "@langchain/langgraph": "^1.8.0",
     "jiti": "^2.7.0",
     "jsonc-parser": "^3.3.1",
-    "langchain": "^1.6.10",
-    "string-width": "^8.3.0",
+    "langchain": "^1.6.11",
+    "string-width": "^9.0.0",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
