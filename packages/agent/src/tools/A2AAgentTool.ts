@@ -21,6 +21,14 @@
  * kept by tool-call id: a replay walks the rounds already made, and each `interrupt()` returns its
  * stored answer, instead of sending the message again.
  *
+ * ## GS2-123 — one exchange for every remote-agent tool
+ *
+ * The exchange lives in {@link createRemoteAgentCaller}, which both tools that reach another agent
+ * share: `a2a_agent_<id>`, whose agent is fixed by config, and `a2a_peer` (`A2APeerTool.ts`), whose
+ * agent the user picks with `/a2a connect` while the session runs. The caller is told which agent
+ * to reach when a call starts, and the exchange keeps that agent, so a replay after an approval
+ * goes back to the same agent even if the user has connected another one since.
+ *
  * @experimental A2A support is experimental and may change.
  * @module
  */
@@ -48,6 +56,16 @@ export interface A2AAgentToolOptions {
   answerRemoteApprovals?: boolean;
 }
 
+/**
+ * GS2-123 — the agent one call reaches: the client it is reached through, and the name its
+ * approval requests are shown under in this session's prompt.
+ */
+export interface A2ARemoteAgent {
+  /** Shown in the approval prompt. Non-empty, one line. */
+  name: string;
+  client: Pick<A2AClientWrapper, 'sendMessage' | 'sendRaw'>;
+}
+
 /** One `INPUT_REQUIRED` round of a remote task. */
 interface RemoteRound {
   /** As the remote agent sent them; `id` is absent only from a server that does not mint one. */
@@ -57,6 +75,8 @@ interface RemoteRound {
 
 /** One tool call's exchange with the remote agent. */
 interface RemoteExchange {
+  /** The agent this call reached when it started, which every later round goes back to. */
+  remote: A2ARemoteAgent;
   taskId: string;
   contextId: string;
   rounds: RemoteRound[];
@@ -85,30 +105,26 @@ function record(exchange: RemoteExchange, result: Message | Task): void {
 }
 
 /**
- * Creates a LangChain tool for communicating with an A2A agent.
- * The tool will be named `a2a_agent_<agentId>`.
- * @param config - A2A agent configuration, with any `headers` already resolved to strings
- * @param options - See {@link A2AAgentToolOptions}.
- * @returns The tool for the agent
+ * GS2-123 — run one tool call against a remote agent. `pick` is asked for the agent only when a
+ * call starts: a replay of a call already under way goes back to the agent it started with. When
+ * `pick` returns a string, there is no agent to reach, and that string is the tool's answer.
+ */
+export type RemoteAgentCall = (
+  pick: () => A2ARemoteAgent | string,
+  message: string,
+  runConfig: unknown
+) => Promise<string>;
+
+/**
+ * GS2-123 — the call logic every remote-agent tool shares, with its own exchanges kept for replay.
+ * See the module docs.
  * @experimental
  */
-export const createA2AAgentTool = (config: A2AClientConfig, options: A2AAgentToolOptions = {}) => {
-  const client = new A2AClientWrapper(config);
+export function createRemoteAgentCaller(options: A2AAgentToolOptions = {}): RemoteAgentCall {
   const exchanges = new Map<string, RemoteExchange>();
 
-  const lifted = async (message: string, callId: string): Promise<string> => {
-    let exchange = exchanges.get(callId);
-    if (!exchange) {
-      exchange = { taskId: '', contextId: '', rounds: [] };
-      exchanges.set(callId, exchange);
-      while (exchanges.size > MAX_KEPT_EXCHANGES) {
-        exchanges.delete(exchanges.keys().next().value as string);
-      }
-      record(
-        exchange,
-        await client.sendRaw([textPart(message)], { extensions: [CALLER_APPROVALS_EXTENSION_URI] })
-      );
-    }
+  const lifted = async (exchange: RemoteExchange, callId: string): Promise<string> => {
+    const { remote } = exchange;
     for (let index = 0; ; index++) {
       if (exchange.outcome !== undefined) return exchange.outcome;
       const round = exchange.rounds[index];
@@ -122,7 +138,7 @@ export const createA2AAgentTool = (config: A2AClientConfig, options: A2AAgentToo
           allowedDecisions: ['approve', 'reject'],
         })),
         gthRemoteAgent: {
-          name: config.agentId,
+          name: remote.name,
           taskId: exchange.taskId,
           parentToolCallId: callId,
         },
@@ -131,27 +147,63 @@ export const createA2AAgentTool = (config: A2AClientConfig, options: A2AAgentToo
         round.delivered = true;
         record(
           exchange,
-          await client.sendRaw([dataPart({ decisions: decisionsFor(answer, round.requests) })], {
-            taskId: exchange.taskId,
-            contextId: exchange.contextId,
-          })
+          await remote.client.sendRaw(
+            [dataPart({ decisions: decisionsFor(answer, round.requests) })],
+            { taskId: exchange.taskId, contextId: exchange.contextId }
+          )
         );
       }
     }
   };
 
+  return async (pick, message, runConfig) => {
+    const callId = (runConfig as { toolCall?: { id?: string } } | undefined)?.toolCall?.id;
+    try {
+      if (options.answerRemoteApprovals && callId) {
+        let exchange = exchanges.get(callId);
+        if (!exchange) {
+          const remote = pick();
+          if (typeof remote === 'string') return remote;
+          exchange = { remote, taskId: '', contextId: '', rounds: [] };
+          exchanges.set(callId, exchange);
+          while (exchanges.size > MAX_KEPT_EXCHANGES) {
+            exchanges.delete(exchanges.keys().next().value as string);
+          }
+          record(
+            exchange,
+            await remote.client.sendRaw([textPart(message)], {
+              extensions: [CALLER_APPROVALS_EXTENSION_URI],
+            })
+          );
+        }
+        return await lifted(exchange, callId);
+      }
+      const remote = pick();
+      if (typeof remote === 'string') return remote;
+      return await remote.client.sendMessage(message);
+    } catch (error) {
+      // LangGraph's suspension is control flow, not a failure: it must reach the graph.
+      if ((error as Error)?.name === 'GraphInterrupt') throw error;
+      return `Error communicating with agent: ${(error as Error).message}`;
+    }
+  };
+}
+
+/**
+ * Creates a LangChain tool for communicating with an A2A agent.
+ * The tool will be named `a2a_agent_<agentId>`.
+ * @param config - A2A agent configuration, with any `headers` already resolved to strings
+ * @param options - See {@link A2AAgentToolOptions}.
+ * @returns The tool for the agent
+ * @experimental
+ */
+export const createA2AAgentTool = (config: A2AClientConfig, options: A2AAgentToolOptions = {}) => {
+  const remote: A2ARemoteAgent = { name: config.agentId, client: new A2AClientWrapper(config) };
+  const call = createRemoteAgentCaller(options);
   return tool(
     async ({ message }: { message: string }, runConfig) => {
       debugLog(`Tool a2a_agent_${config.agentId} called with message: ${message}`);
-      const callId = (runConfig as { toolCall?: { id?: string } } | undefined)?.toolCall?.id;
-      try {
-        if (options.answerRemoteApprovals && callId) return await lifted(message, callId);
-        return await client.sendMessage(message);
-      } catch (error) {
-        // LangGraph's suspension is control flow, not a failure: it must reach the graph.
-        if ((error as Error)?.name === 'GraphInterrupt') throw error;
-        return `Error communicating with agent: ${(error as Error).message}`;
-      }
+      return call(() => remote, message, runConfig);
     },
     {
       name: `a2a_agent_${config.agentId}`,

@@ -32,12 +32,14 @@ import {
   a2aExposedNotice,
   a2aExposeFailedNotice,
   a2aNotExposedStopNotice,
+  a2aPeerUnavailableNotice,
   a2aStartingNotice,
   a2aStatusNotice,
   a2aStoppedNotice,
   type A2AAction,
   type A2AExposeState,
 } from '#src/modules/a2aSlash.js';
+import type { A2APeerConnection } from '#src/modules/a2aConnect.js';
 
 /**
  * The one host `/a2a expose` binds, whatever `commands.api.host` says. Exposing on a network is
@@ -94,12 +96,18 @@ export interface A2AExposeSessionOptions {
   config: GthConfig;
   /** The server to start. A seam for specs; production loads `startA2AServerHandle` on demand. */
   start?: typeof startA2AServerHandle;
+  /**
+   * The session's connected peer, which `connect` and `disconnect` are handed to and `status`
+   * reports. Without one, those two forms answer that connecting is unavailable.
+   */
+  peer?: A2APeerConnection;
 }
 
 /** One interactive session's `/a2a` state. See the module docs. */
 export class A2AExposeSession {
   private readonly config: GthConfig;
   private readonly start: typeof startA2AServerHandle | undefined;
+  private readonly peer: A2APeerConnection | undefined;
   private handle: A2AServerHandle | undefined;
   private starting: Promise<void> | undefined;
   private stopping: Promise<unknown> | undefined;
@@ -109,6 +117,7 @@ export class A2AExposeSession {
   constructor(options: A2AExposeSessionOptions) {
     this.config = options.config;
     this.start = options.start;
+    this.peer = options.peer;
   }
 
   /** Be told of each served task's transitions. Returns the unsubscribe. */
@@ -134,7 +143,13 @@ export class A2AExposeSession {
   async apply(action: A2AAction): Promise<SlashCommandNotice> {
     if ('expose' in action) return this.expose(action.expose.port);
     if ('stop' in action) return this.stop();
-    return a2aStatusNotice(this.state());
+    if ('connect' in action) {
+      return this.peer ? this.peer.connect(action.connect.target) : a2aPeerUnavailableNotice();
+    }
+    if ('disconnect' in action) {
+      return this.peer ? this.peer.disconnect() : a2aPeerUnavailableNotice();
+    }
+    return a2aStatusNotice(this.state(), this.peer?.peer());
   }
 
   /** `/a2a expose [port]`. Refused while exposed or starting. */

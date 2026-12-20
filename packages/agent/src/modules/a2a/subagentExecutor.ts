@@ -79,6 +79,7 @@ import { getNewRunnableConfig } from '@gaunt-sloth/core/utils/llmUtils.js';
 import { getDefaultTools } from '#src/builtInToolsConfig.js';
 import { isAvailableAsSubagent } from '#src/modules/a2a/agentCard.js';
 import { createResolvers } from '#src/resolvers.js';
+import { A2A_PEER_TOOL_NAME } from '#src/tools/A2APeerTool.js';
 import { dataPart, messageText, readData, readText, textPart } from '#src/modules/a2a/parts.js';
 
 /**
@@ -224,8 +225,13 @@ export function childInstanceFor(
 
 /**
  * The child's tool set: the names the child asks for, intersected with the tools the parent bound
- * and with the optional restriction, always without {@link SUBAGENT_TOOL_NAME}. Each kept name maps
- * to {@link childInstanceFor}.
+ * and with the optional restriction, always without {@link SUBAGENT_TOOL_NAME} and without
+ * `a2a_peer`. Each kept name maps to {@link childInstanceFor}.
+ *
+ * GS2-123 — `a2a_peer` reaches whatever agent the user connected with `/a2a connect`, for this
+ * conversation. A child the model dispatched was not part of that choice, so it never inherits the
+ * tool, whatever its profile's `tools` names. A child's request for a peer's approval would also
+ * have to be lifted twice, through `gth_subagent` and then through the peer, which nothing tests.
  *
  * @throws Error when the restriction names a tool the child cannot have, so a typo is reported
  *   instead of silently narrowing the run to nothing.
@@ -245,7 +251,7 @@ export function selectSubagentTools(input: SubagentToolSelection): StructuredToo
   const kept: StructuredToolInterface[] = [];
   for (const parentTool of input.parentTools) {
     const name = parentTool?.name;
-    if (!name || name === SUBAGENT_TOOL_NAME) continue;
+    if (!name || name === SUBAGENT_TOOL_NAME || name === A2A_PEER_TOOL_NAME) continue;
     if (!wanted.has(name)) continue;
     if (standing && !standing.has(name)) continue;
     if (restriction && !restriction.has(name)) continue;

@@ -55,6 +55,7 @@ import type { LiveNegotiationRound } from '@gaunt-sloth/core/core/shell/negotiat
 import { describeBackgroundEnd } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 import { subscribeBackgroundCountFor } from '#src/tui/backgroundCount.js';
 import { A2AExposeSession } from '@gaunt-sloth/agent/modules/a2aExpose.js';
+import { A2APeerConnection } from '@gaunt-sloth/agent/modules/a2aConnect.js';
 import {
   collectMcpOverview,
   renderHistory,
@@ -585,7 +586,13 @@ async function runTuiSession(
   emitNotice = (message: string): void => bridge.emit(StatusLevel.WARNING, message);
   // TUI-C20: the resolvers are hoisted so the debug bridge can read the SAME MCP instructions the
   // agent captured (via getMcpServerInstructions) for the /debug MCP tab — not a second capture.
-  const resolvers = createResolvers();
+  //
+  // GS2-123 — the resolvers get the slot `/a2a connect` fills, so the session's `a2a_peer` tool is
+  // bound at init, empty; a tool cannot be added once the runner is built (see `A2APeerTool.ts`).
+  // Built from `config`, as the expose below is. Nothing restores a peer, so `--resume` starts
+  // with none.
+  const a2aPeer = new A2APeerConnection({ config });
+  const resolvers = createResolvers({ a2aPeer: a2aPeer.slot });
   const debugBridge = createDebugBridge(config, resolvers);
   const approvalBridge = createApprovalBridge();
   const attackHaltBridge = createAttackHaltBridge();
@@ -637,7 +644,7 @@ async function runTuiSession(
   // B5: TUI code/chat ask for the LEAN backend, which is the only one Gaunt Sloth ships — the
   // `config.agent.backend` seam is still read but can name nothing else. Mirrors the readline path
   // in createInteractiveSession, askCommand, and execCommand — the TUI is the default interactive
-  // surface, so it must match. createResolvers() is unchanged, so the session keeps the full toolset.
+  // surface, so it must match. createResolvers() builds the full toolset, so the session keeps it.
   const runner = new GthAgentRunner(bridge.emit, resolvers, resolveAgentFactory(config, 'lean'));
 
   // GS2-93: the interactive TUI ALWAYS shows the technical run-header preamble (Workdir/Model/
@@ -651,8 +658,8 @@ async function runTuiSession(
   // resolved profile, not `agentConfig`: the header rung forced above is for this TUI's notice
   // surface, and the served agent's status goes to the debug log anyway. Declared out here so the
   // catch path can stop it too; it serves nothing until `/a2a expose`, and nothing restores it, so
-  // `--resume` never re-exposes.
-  const a2aExpose = new A2AExposeSession({ config });
+  // `--resume` never re-exposes. It hands connect and disconnect to the peer connection above.
+  const a2aExpose = new A2AExposeSession({ config, peer: a2aPeer });
 
   // TUI-C37 — declared out here so the catch path can tear the terminal back down too. A throw
   // between render and unmount is exactly when a terminal gets left in mouse-reporting mode.

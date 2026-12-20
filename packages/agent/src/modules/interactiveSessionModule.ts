@@ -70,6 +70,7 @@ import {
   stopBackgroundCommandAsUser,
 } from '#src/modules/backgroundSlash.js';
 import { A2AExposeSession } from '#src/modules/a2aExpose.js';
+import { A2APeerConnection } from '#src/modules/a2aConnect.js';
 import { a2aTaskEventLine } from '#src/modules/a2aSlash.js';
 import {
   createInterface,
@@ -418,17 +419,22 @@ export async function createInteractiveSession(
     initSessionLogging(logFileName, config.streamSessionInferenceLog);
   }
   // B5: interactive code/chat ask for the LEAN backend, the only one Gaunt Sloth ships —
-  // config.agent.backend names no other. createResolvers() is unchanged, so the session keeps the
-  // full toolset (filesystem + hardened dev/shell).
+  // config.agent.backend names no other. createResolvers() builds the full toolset, so the session
+  // keeps it (filesystem + hardened dev/shell).
+  //
+  // GS2-123 — the resolvers get the slot `/a2a connect` fills, so the session's `a2a_peer` tool is
+  // bound at init, empty; a tool cannot be added once the runner is built (see `A2APeerTool.ts`).
+  const a2aPeer = new A2APeerConnection({ config });
   const runner = new GthAgentRunner(
     defaultStatusCallback,
-    createResolvers(),
+    createResolvers({ a2aPeer: a2aPeer.slot }),
     resolveAgentFactory(config, 'lean')
   );
   // GS2-123 — `/a2a`'s server, if the user exposes one. Built before the `try` so every exit below
   // can stop it before `runner.cleanup()`; it serves nothing until `/a2a expose` is typed, and
-  // nothing restores it, so `--resume` never re-exposes.
-  const a2aExpose = new A2AExposeSession({ config });
+  // nothing restores it, so `--resume` never re-exposes. It hands connect and disconnect to the
+  // peer connection, which nothing restores either.
+  const a2aExpose = new A2AExposeSession({ config, peer: a2aPeer });
 
   try {
     await runner.init(sessionConfig.mode, config, checkpointer.saver, {

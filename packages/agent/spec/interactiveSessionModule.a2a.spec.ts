@@ -92,15 +92,20 @@ vi.mock('@gaunt-sloth/core/core/GthAgentRunner.js', () => ({
 /** The session's expose object, as a recorder. One per session; the latest is `exposed.at(-1)`. */
 const exposed: Array<{
   config: unknown;
+  peer: unknown;
   apply: ReturnType<typeof vi.fn>;
   shutdown: ReturnType<typeof vi.fn>;
   listeners: Array<(event: ServedTaskEvent) => void>;
 }> = [];
 vi.mock('#src/modules/a2aExpose.js', () => ({
-  A2AExposeSession: vi.fn(function A2AExposeSessionMock(options: { config: unknown }) {
+  A2AExposeSession: vi.fn(function A2AExposeSessionMock(options: {
+    config: unknown;
+    peer: unknown;
+  }) {
     const listeners: Array<(event: ServedTaskEvent) => void> = [];
     const session = {
       config: options.config,
+      peer: options.peer,
       apply: vi.fn(async (action: object) => ({
         title: `applied ${JSON.stringify(action)}`,
         lines: ['a line'],
@@ -206,21 +211,56 @@ beforeEach(() => {
 
 describe('interactiveSessionModule — /a2a (GS2-123)', () => {
   it('fulfils every form through the expose session and prints its notice', async () => {
-    await runSession(['/a2a', '/a2a status', '/a2a expose 4100', '/a2a stop', 'exit']);
+    await runSession([
+      '/a2a',
+      '/a2a status',
+      '/a2a expose 4100',
+      '/a2a stop',
+      '/a2a connect 4200',
+      '/a2a connect reviewer',
+      '/a2a disconnect',
+      'exit',
+    ]);
     const session = exposed.at(-1)!;
     expect(session.apply.mock.calls.map(([action]) => action)).toEqual([
       { show: true },
       { show: true },
       { expose: { port: 4100 } },
       { stop: true },
+      { connect: { target: { port: 4200 } } },
+      { connect: { target: { agent: 'reviewer' } } },
+      { disconnect: true },
     ]);
     expect(noticeTitles()).toEqual([
       'applied {"show":true}',
       'applied {"show":true}',
       'applied {"expose":{"port":4100}}',
       'applied {"stop":true}',
+      'applied {"connect":{"target":{"port":4200}}}',
+      'applied {"connect":{"target":{"agent":"reviewer"}}}',
+      'applied {"disconnect":true}',
     ]);
     expect(runnerInstanceMock.processMessages).not.toHaveBeenCalled();
+  });
+
+  it('binds a2a_peer over the slot that /a2a connect fills', async () => {
+    await runSession(['exit']);
+    const { createResolvers } = await import('#src/resolvers.js');
+    const { A2APeerConnection } = await import('#src/modules/a2aConnect.js');
+    const peer = exposed.at(-1)!.peer;
+    expect(peer).toBeInstanceOf(A2APeerConnection);
+    expect(vi.mocked(createResolvers)).toHaveBeenCalledWith({
+      a2aPeer: (peer as InstanceType<typeof A2APeerConnection>).slot,
+    });
+  });
+
+  it('a connect with a second argument prints the refusal and reaches nothing', async () => {
+    await runSession(['/a2a connect 4200 Bearer-sk-secret', 'exit']);
+    expect(exposed.at(-1)!.apply).not.toHaveBeenCalled();
+    expect(noticeTitles()).toEqual([
+      '/a2a connect takes one target; a token or header goes in an a2aAgents entry, never on ' +
+        'the command line',
+    ]);
   });
 
   it('serves the session’s own resolved config', async () => {

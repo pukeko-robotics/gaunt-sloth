@@ -217,6 +217,9 @@ file:
 ```
 
 Each agent becomes available as a tool named `a2a_agent_<agentId>` in `chat` and `code` commands.
+In an interactive session, `/a2a connect <key>` also points the `a2a_peer` tool at the entry whose
+key you give, when that agent is another Gaunt Sloth session (see
+[Talking to another session from this one](../guides/interactive-sessions.md#talking-to-another-session-from-this-one)).
 
 `headers` are sent on every request to the agent, including the agent-card fetch. Give a
 credential by reference rather than as a literal:

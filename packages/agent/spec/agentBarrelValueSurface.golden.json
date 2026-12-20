@@ -90,6 +90,10 @@
       "kind": "function"
     },
     {
+      "name": "createRemoteAgentCaller",
+      "kind": "function"
+    },
+    {
       "name": "createResolvers",
       "kind": "function"
     },

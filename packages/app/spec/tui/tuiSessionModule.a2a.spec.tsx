@@ -115,14 +115,19 @@ vi.mock('@gaunt-sloth/agent/modules/sessionResume.js', () => ({
 
 const exposed: Array<{
   config: unknown;
+  peer: unknown;
   apply: ReturnType<typeof vi.fn>;
   subscribe: ReturnType<typeof vi.fn>;
   shutdown: ReturnType<typeof vi.fn>;
 }> = [];
 vi.mock('@gaunt-sloth/agent/modules/a2aExpose.js', () => ({
-  A2AExposeSession: vi.fn(function A2AExposeSessionMock(options: { config: unknown }) {
+  A2AExposeSession: vi.fn(function A2AExposeSessionMock(options: {
+    config: unknown;
+    peer: unknown;
+  }) {
     const session = {
       config: options.config,
+      peer: options.peer,
       apply: vi.fn(async () => ({ title: 'applied', lines: [] })),
       subscribe: vi.fn(() => () => {}),
       shutdown: vi.fn(async () => {
@@ -179,6 +184,23 @@ describe('createTuiSession — /a2a (GS2-123)', () => {
     // The runner's copy forces the debug run header for the TUI's notice surface; the served
     // profile is the user's own.
     expect(served.output?.header).toBeUndefined();
+  });
+
+  it('binds a2a_peer over the slot that /a2a connect fills, and hands connect to the session', async () => {
+    const props = await session(async () => {});
+    const { createResolvers } = await import('@gaunt-sloth/agent/resolvers.js');
+    const { A2APeerConnection } = await import('@gaunt-sloth/agent/modules/a2aConnect.js');
+    const peer = exposed[0].peer;
+    expect(peer).toBeInstanceOf(A2APeerConnection);
+    expect(vi.mocked(createResolvers)).toHaveBeenCalledWith({
+      a2aPeer: (peer as InstanceType<typeof A2APeerConnection>).slot,
+    });
+    await props.agent.applyA2A!({ connect: { target: { port: 4200 } } });
+    await props.agent.applyA2A!({ disconnect: true });
+    expect(exposed[0].apply.mock.calls.map(([action]) => action)).toEqual([
+      { connect: { target: { port: 4200 } } },
+      { disconnect: true },
+    ]);
   });
 
   it('hands <App> an agent that fulfils /a2a and reports served tasks through the session', async () => {

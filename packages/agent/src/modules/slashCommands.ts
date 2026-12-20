@@ -2184,9 +2184,11 @@ export function createCommandRegistry(): SlashCommand[] {
       name: 'a2a',
       // One line, for the reason `/autocompact` gives: the menu has no viewport.
       description:
-        'Serve this session as an A2A agent on loopback (/a2a [status|expose [port]|stop])',
+        'Expose this session over A2A, or connect it to a peer ' +
+        '(/a2a [status|expose [port]|stop|connect <target>|disconnect])',
       // Available mid-turn: none of its forms touches the session's own turn or thread. The served
-      // agent is a runner of its own, with conversations of its own (see `a2aExpose.ts`).
+      // agent is a runner of its own, with conversations of its own (see `a2aExpose.ts`), and a
+      // connect only fills the slot `a2a_peer` reads when its next call starts (`A2APeerTool.ts`).
       availableDuringRun: true,
       run: (_ctx, args) => {
         const parsed = parseA2AArgs(args);

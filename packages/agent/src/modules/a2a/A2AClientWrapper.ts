@@ -427,6 +427,16 @@ export class A2AClientWrapper {
     return result as Message | Task;
   }
 
+  /**
+   * GS2-123 — the agent's card, as the client resolved it. Fetching the card is the first thing a
+   * url-built client does, so this is also how `/a2a connect` learns whether the agent is there
+   * at all: it rejects when the card could not be fetched or was refused.
+   */
+  async agentCard(): Promise<AgentCard> {
+    const client = await this.clientPromise;
+    return client.getAgentCard();
+  }
+
   /** The text of a result, as {@link sendMessage} reports it. */
   static resultText(result: Message | Task): string {
     return A2AClientWrapper.extractResult(result).text;

@@ -26,6 +26,7 @@ import {
 import { debugLog } from '@gaunt-sloth/core/utils/debugUtils.js';
 import { displayInfo, displayWarning } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { createA2AAgentTool, type A2AAgentToolOptions } from '#src/tools/A2AAgentTool.js';
+import { bindsA2APeerTool, createA2APeerTool, type A2APeerSlot } from '#src/tools/A2APeerTool.js';
 import { commandAnswersApprovals } from '@gaunt-sloth/core/config/shell-policy.js';
 import { resolveSecretRecord } from '@gaunt-sloth/core/config/secretRef.js';
 import { createMcpResourceTools } from '#src/tools/McpResourceTool.js';
@@ -68,6 +69,13 @@ export interface CreateResolversOptions {
    * go where the rest of the served agent's status goes.
    */
   statusSink?: StatusUpdateCallback;
+  /**
+   * GS2-123 — the slot `/a2a connect` fills. Given, the `a2a_peer` tool is bound over it on the
+   * commands `bindsA2APeerTool` names; see `A2APeerTool.ts` for why it is bound from the start.
+   * Only the interactive sessions pass one, so a served agent, a subagent and every one-shot
+   * command get no `a2a_peer`.
+   */
+  a2aPeer?: A2APeerSlot;
 }
 
 /** The resolvers' two kinds of line; see {@link CreateResolversOptions.statusSink}. */
@@ -255,12 +263,17 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     // 3. Get A2A tools
     // GS2-125 — an `a2aAgents` tool answers a remote agent's approvals in this session only when
     // this session answers approvals at all; see `A2AAgentTool.ts`.
-    const a2aTools = await getA2ATools(config, {
+    const a2aToolOptions: A2AAgentToolOptions = {
       answerRemoteApprovals:
         commandAnswersApprovals(command) || session?.answersApprovals?.() === true,
-    });
+    };
+    const a2aTools = await getA2ATools(config, a2aToolOptions);
     debugLog(`A2A tools loaded: ${a2aTools.length}`);
     tools.push(...a2aTools);
+    // GS2-123 — `a2a_peer`, over the slot `/a2a connect` fills, with the same approval options.
+    if (options.a2aPeer && bindsA2APeerTool(command)) {
+      tools.push(createA2APeerTool(options.a2aPeer, a2aToolOptions));
+    }
 
     // 4. GS2-25 — `gth_subagent`, built here because this is where every command's tools are
     // resolved (so it is offered on exactly the commands that get `gth_checklist`) and where the

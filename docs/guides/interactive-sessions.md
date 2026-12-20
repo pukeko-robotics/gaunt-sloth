@@ -119,9 +119,11 @@ there opens a searchable command menu. A few worth knowing:
   does not filter the list. On the plain terminal surface it prints the list. Works while the agent
   is working
 - `/a2a` — serve this session's profile as an A2A agent on `127.0.0.1`, so another agent on this
-  machine can hand it tasks: `/a2a expose [port]`, `/a2a stop`, and `/a2a` or `/a2a status` to see
-  what is served. **Experimental.** See
-  [Letting another agent talk to this session](#letting-another-agent-talk-to-this-session)
+  machine can hand it tasks: `/a2a expose [port]`, `/a2a stop`. Or connect this session to another
+  one, which the agent then talks to with its `a2a_peer` tool: `/a2a connect <port | host:port |
+  name>`, `/a2a disconnect`. `/a2a` or `/a2a status` shows both. **Experimental.** See
+  [Letting another agent talk to this session](#letting-another-agent-talk-to-this-session) and
+  [Talking to another session from this one](#talking-to-another-session-from-this-one)
 - `/mouse` — turn mouse reporting on or off (`/mouse off` to get text selection back)
 - `/debug-dump` — write a diagnostic archive for a bug report (see [debug-dump](../debug-dump.md))
 - `/exit` (or `/quit`) — leave the session
@@ -452,22 +454,11 @@ Remote messages run on a separate agent built from this profile, each in its own
 /a2a stop stops serving.
 ```
 
-In the other project's `.gsloth.config.json`, point an
-[`a2aAgents`](../configuration/mcp.md#a2a-agent-to-agent-protocol-support-experimental) entry at
-that address, then start `gth code` there. The entry is read when the session starts, so add it
-first:
-
-```json
-{
-  "a2aAgents": {
-    "chat": { "agentId": "chat", "agentUrl": "http://127.0.0.1:4100" }
-  }
-}
-```
-
-The code session now has an `a2a_agent_chat` tool. When the exposed agent wants to run a tool that
-needs approval, the question appears in the code session's own approval prompt, naming the remote
-agent, and your answer decides it. The chat session shows a line for each task it is handed: when
+In the code session, connect to it with `/a2a connect 4100` and ask the agent to talk to it, as
+[Talking to another session from this one](#talking-to-another-session-from-this-one) shows. When
+the exposed agent wants to run a tool that needs approval, the question appears in the code
+session's own approval prompt, naming the exposed agent, and your answer decides it. The chat
+session shows a line for each task it is handed: when
 it starts (who sent it and the start of the message), waits for that approval, completes, fails
 with the reason, or is cancelled. In the chat session, `/a2a stop` stops serving and says how many
 tasks it cancelled.
@@ -485,6 +476,59 @@ use `gth api a2a`. Authentication and the approval mode come from `commands.api.
 
 Leaving the session stops the server. Nothing about it is restored: neither `--resume` nor
 `/resume` exposes a session again, and `/resume` leaves a running one serving.
+
+## Talking to another session from this one
+
+> **Experimental.** A2A support may change in future releases.
+
+Say a `gth chat` session in another terminal has run `/a2a expose 4100`, as in
+[Letting another agent talk to this session](#letting-another-agent-talk-to-this-session), and you
+want your `gth code` session to ask it something. Connect to it:
+
+```text
+/a2a connect 4100
+```
+
+The session fetches the other agent's card and names it:
+
+```text
+Connected to Gaunt Sloth at http://127.0.0.1:4100
+Ask the agent to talk to it: it reaches the peer with the a2a_peer tool. A request from the peer to approve a call on its side comes to your approval prompt, named Gaunt Sloth.
+A call already running keeps the peer it started with. /a2a disconnect disconnects. A2A support is experimental.
+```
+
+The name is the one on the other session's agent card: `Gaunt Sloth` unless its profile sets an
+`agentCard`. Then ask in plain words, for example "ask the peer which config file sets the model".
+The agent sends the message with its `a2a_peer` tool and gets the answer back. Every `chat` and
+`code` session has that tool; until you connect, it tells the agent that no peer is connected.
+
+When the other session's agent wants to run a tool that needs approval, the question appears in
+your approval prompt, named after the peer: approving runs the call there, refusing reports the
+refusal back to it. Your approval level, rater, allow list and saved grants never answer it. At
+`bypass` it is approved without asking, with one line naming the peer and the call (see
+[Approvals the remote agent asks for](../configuration/mcp.md#approvals-the-remote-agent-asks-for)).
+
+`/a2a connect` takes one of:
+
+- **a port**, for `http://127.0.0.1:<port>`;
+- **`host:port`**, for plain `http` to another host, such as `/a2a connect devbox.local:4100`;
+- **the name of an [`a2aAgents`](../configuration/mcp.md#a2a-agent-to-agent-protocol-support-experimental)
+  entry** in your configuration. This is the only way to reach an `https` agent or one that needs
+  headers: the entry carries the URL, the headers by reference and `allowedOrigins`. A token or
+  header is never accepted on the command line, and a URL cannot be typed there either, because a
+  line with a second `/` is sent to the agent as a message rather than run as a command.
+
+Only another Gaunt Sloth session is accepted: an agent whose card does not offer gth's
+caller-approvals extension is refused by name, since its approval requests could not reach your
+prompt. Reach other A2A agents through an `a2aAgents` entry and its own `a2a_agent_<id>` tool. A
+target that cannot be reached, or does not answer within 10 seconds, is reported too, and in every
+refused case the peer you were connected to stays connected.
+
+`/a2a connect` again replaces the peer, and `/a2a disconnect` clears it. Either one applies from the
+agent's next call: a call already running, even one waiting on your approval, finishes with the peer
+it started with. `/a2a status` ends with the connected peer. The connection lasts for this session
+only: `--resume` starts with none, and `/resume` keeps the one you have. Subagents the agent hands
+work to never get `a2a_peer`.
 
 ## Related
 

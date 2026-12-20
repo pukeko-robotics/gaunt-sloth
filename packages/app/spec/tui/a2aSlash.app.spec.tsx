@@ -61,10 +61,16 @@ describe('GS2-123 — /a2a in the App', () => {
       await vi.waitFor(() => expect(lastFrame()).toContain('A2A did {"stop":true}'));
       await submit(stdin, lastFrame, '/a2a status ');
       await vi.waitFor(() => expect(lastFrame()).toContain('A2A did {"show":true}'));
+      await submit(stdin, lastFrame, '/a2a connect 4200');
+      await vi.waitFor(() => expect(lastFrame()).toContain('"connect":{"target":{"port":4200}}'));
+      await submit(stdin, lastFrame, '/a2a disconnect');
+      await vi.waitFor(() => expect(lastFrame()).toContain('A2A did {"disconnect":true}'));
       expect(applyA2A.mock.calls.map(([action]) => action)).toEqual([
         { expose: { port: 4100 } },
         { stop: true },
         { show: true },
+        { connect: { target: { port: 4200 } } },
+        { disconnect: true },
       ]);
     } finally {
       unmount();

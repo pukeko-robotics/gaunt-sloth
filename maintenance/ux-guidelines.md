@@ -286,6 +286,16 @@ unambiguous meaning — and there is no per-prompt "turn the gate down from here
   readline prompt.
 - **No status-bar segment yet.** The event stream has one consumer, so a segment, a dock or a debug
   tab later replaces only that consumer.
+- **The connect notice names who you are now talking to (DL-4).** `/a2a connect` names the peer
+  from its card and its URL, says which tool reaches it and that its approval requests will come to
+  the person's own prompt under that name, and names a peer it replaced. Every refusal (a target it
+  cannot read, an unreachable agent, a card that is not a gth session's, an unknown `a2aAgents`
+  name) says the connected peer is unchanged, because the person cannot otherwise tell.
+- **A secret is never repeated back (DL-1 inverse).** `/a2a connect` with a second argument is
+  refused without echoing it: the likeliest second argument is a token, and repeating it would put
+  it in the transcript as well as the history. A card's name is remote text, so it is neutralised to
+  one line and clipped before it reaches a notice or the approval prompt.
+- **`/a2a status` reports both halves.** Its last line is the connected peer, or how to connect one.
 
 ## The resumed-conversation banner (DL-4 transparency)
 

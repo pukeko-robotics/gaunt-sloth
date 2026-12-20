@@ -32,6 +32,16 @@ describe('/a2a — the grammar', () => {
     ['/a2a expose 4100', { expose: { port: 4100 } }],
     ['/a2a expose 65535', { expose: { port: 65535 } }],
     ['/a2a stop', { stop: true }],
+    ['/a2a connect 4100', { connect: { target: { port: 4100 } } }],
+    ['/a2a connect 1', { connect: { target: { port: 1 } } }],
+    ['/a2a connect 65535', { connect: { target: { port: 65535 } } }],
+    ['/a2a connect localhost:4100', { connect: { target: { host: 'localhost', port: 4100 } } }],
+    ['/a2a connect 10.0.0.7:8080', { connect: { target: { host: '10.0.0.7', port: 8080 } } }],
+    ['/a2a connect [::1]:4100', { connect: { target: { host: '[::1]', port: 4100 } } }],
+    ['/a2a connect reviewer', { connect: { target: { agent: 'reviewer' } } }],
+    ['/a2a connect my_peer.v2', { connect: { target: { agent: 'my_peer.v2' } } }],
+    ['/a2a CONNECT 4100', { connect: { target: { port: 4100 } } }],
+    ['/a2a disconnect', { disconnect: true }],
   ])('%s asks for %j', (line, action) => {
     const result = dispatch(line);
     expect(result.a2a).toEqual(action);
@@ -46,8 +56,16 @@ describe('/a2a — the grammar', () => {
     '/a2a expose 4100 4101',
     '/a2a stop now',
     '/a2a status please',
-    '/a2a connect 4100',
-    '/a2a disconnect',
+    '/a2a disconnect now',
+    '/a2a connect',
+    '/a2a connect 0',
+    '/a2a connect 65536',
+    '/a2a connect host:0',
+    '/a2a connect host:70000',
+    '/a2a connect http:4100',
+    '/a2a connect https:example.com:443',
+    '/a2a connect user@host:4100',
+    '/a2a connect -peer',
     '/a2a frobnicate',
   ])('%s gets the usage notice and no action', (line) => {
     const result = dispatch(line);
@@ -61,6 +79,33 @@ describe('/a2a — the grammar', () => {
     expect('title' in notice && notice.title).toBe(
       '/a2a expose needs a port from 0 to 65535, not 99999'
     );
+  });
+
+  it('connect with a second argument is refused without echoing it, so a token never lands in the transcript', () => {
+    const result = dispatch('/a2a connect 4100 Bearer-sk-secret-value');
+    expect(result.a2a).toBeUndefined();
+    expect(JSON.stringify(result.notice)).not.toContain('sk-secret-value');
+    expect(result.notice?.title).toBe(
+      '/a2a connect takes one target; a token or header goes in an a2aAgents entry, never on ' +
+        'the command line'
+    );
+  });
+
+  it('a scheme typed without slashes is refused as a URL, not read as a host named http', () => {
+    const notice = parseA2AArgs(['connect', 'http:4100']);
+    expect('title' in notice && notice.title).toBe('/a2a connect takes no URL');
+  });
+
+  it('names the bad connect port in the title', () => {
+    const notice = parseA2AArgs(['connect', 'host:99999']);
+    expect('title' in notice && notice.title).toBe(
+      '/a2a connect needs a port from 1 to 65535, not 99999'
+    );
+  });
+
+  it('a URL with its slashes is not a command at all, so /a2a connect never sees it', () => {
+    // Design note F3: the reason no form takes a URL. The line goes to the model as prompt text.
+    expect(parseSlashCommand('/a2a connect http://127.0.0.1:4100')).toBeNull();
   });
 
   it('is available while a turn runs', () => {
@@ -94,6 +139,18 @@ describe('/a2a — the notices', () => {
     expect(notice.lines[1]).toMatch(/^Authentication: none\. Any process on this machine/);
     expect(notice.lines[2]).toMatch(/^Approvals: headless\./);
     expect(notice.lines[3]).toBe('2 tasks in progress.');
+  });
+
+  it('status ends with the connected peer, or with how to connect one', () => {
+    const peer = { name: 'Reviewer', url: 'http://127.0.0.1:4200' };
+    expect(a2aStatusNotice(state, peer).lines.at(-1)).toBe(
+      'Connected peer: Reviewer at http://127.0.0.1:4200, reached by the a2a_peer tool. ' +
+        '/a2a disconnect disconnects it.'
+    );
+    expect(a2aStatusNotice(undefined, peer).lines.at(-1)).toMatch(/^Connected peer: Reviewer/);
+    expect(a2aStatusNotice(undefined).lines.at(-1)).toBe(
+      'No peer connected. /a2a connect <port | host:port | name> connects one.'
+    );
   });
 
   it('status when nothing is exposed says so', () => {
