@@ -386,6 +386,10 @@
       "kind": "function"
     },
     {
+      "name": "resolveMarkdownAgentConfig",
+      "kind": "function"
+    },
+    {
       "name": "resolvePrIdFromArg",
       "kind": "function"
     },

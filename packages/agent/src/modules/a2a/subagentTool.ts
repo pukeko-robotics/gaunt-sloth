@@ -63,6 +63,7 @@ import {
   GthSubagentExecutor,
   SUBAGENT_DISPATCH_DATA_KEY,
   SUBAGENT_EVENT_METADATA_KEY,
+  type SubagentDispatchTarget,
 } from '#src/modules/a2a/subagentExecutor.js';
 
 /** One pending child call, as the child's `INPUT_REQUIRED` carries it. */
@@ -296,10 +297,20 @@ export class GthSubagentToolSession {
       throw new Error('gth_subagent needs at least one subagent to offer.');
     }
     this.session = options.session;
-    const resolvedByProfile = new Map(
-      options.offered.map(({ spec, resolved }) => [spec.profile, resolved])
+    // WHY THE MAP IS KEYED BY NAME (GS2-124). The name is what the model picks from the enum, and
+    // the enum cannot hold a name twice. A profile is not unique: two markdown agents with no
+    // profile, or one profile behind two agents, keyed by profile would collapse onto one entry,
+    // and each dispatch would run the other agent's prompt and tool list.
+    const targetByName = new Map<string, SubagentDispatchTarget>(
+      options.offered.map(({ spec, resolved, markdown }) => [
+        spec.name,
+        {
+          ...resolved,
+          ...(markdown ? { prompt: markdown.prompt } : {}),
+          ...(markdown?.tools ? { standingTools: markdown.tools } : {}),
+        },
+      ])
     );
-    const profileByName = new Map(options.offered.map(({ spec }) => [spec.name, spec.profile]));
     const executor = new GthSubagentExecutor({
       parent: {
         command: options.command,
@@ -311,10 +322,10 @@ export class GthSubagentToolSession {
       statusSink: options.statusSink ?? subagentStatusToChannel,
       // The dispatch runs on the resolution the offer was decided on, so what the model was
       // offered is what runs.
-      resolveProfile: async (profile) => {
-        const resolved = resolvedByProfile.get(profile);
-        if (!resolved) throw new Error(`Profile "${profile}" is not offered as a subagent.`);
-        return resolved;
+      resolveSubagent: async (name) => {
+        const target = targetByName.get(name);
+        if (!target) throw new Error(`Subagent "${name}" is not offered.`);
+        return target;
       },
     });
     const handlerCard = toSdkAgentCard(
@@ -331,10 +342,7 @@ export class GthSubagentToolSession {
     const names = options.offered.map(({ spec }) => spec.name) as [string, ...string[]];
     this.tool = tool(
       async (args, config) =>
-        this.run(
-          { ...args, profile: profileByName.get(args.subagent) ?? args.subagent },
-          config as RunnableConfig & { toolCall?: { id?: string } }
-        ),
+        this.run(args, config as RunnableConfig & { toolCall?: { id?: string } }),
       {
         name: SUBAGENT_TOOL_NAME,
         description: describeSubagentTool(options.offered),
@@ -374,7 +382,7 @@ export class GthSubagentToolSession {
 
   /** The body. A pure walk over the registry entry; see {@link registry}. */
   private async run(
-    args: { subagent: string; task: string; tools?: string[]; profile: string },
+    args: { subagent: string; task: string; tools?: string[] },
     config: RunnableConfig & { toolCall?: { id?: string } }
   ): Promise<string | ToolMessage> {
     const callId = config.toolCall?.id;
@@ -667,7 +675,7 @@ export class GthSubagentToolSession {
     });
   }
 
-  private dispatchMessage(args: { task: string; tools?: string[]; profile: string }): Message {
+  private dispatchMessage(args: { subagent: string; task: string; tools?: string[] }): Message {
     return {
       messageId: `gth-subagent-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       contextId: '',
@@ -677,7 +685,7 @@ export class GthSubagentToolSession {
         textPart(args.task),
         dataPart({
           [SUBAGENT_DISPATCH_DATA_KEY]: {
-            profile: args.profile,
+            subagent: args.subagent,
             ...(args.tools ? { tools: args.tools } : {}),
           },
         }),

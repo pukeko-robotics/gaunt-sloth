@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GthConfig } from '#src/config.js';
+import { NO_MARKDOWN_AGENTS } from '@gaunt-sloth/core/config/markdownAgents.js';
+
+/** GS2-124 — never read the agent files of the HOME the suite runs under. */
+const NO_AGENT_FILES = { discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS };
 
 /**
  * GS2-125 — `a2aAgents` entries' `headers` are resolved through the shared secret resolver when
@@ -23,7 +27,7 @@ const ENV_NAME = 'GS2_125_RESOLVERS_SPEC_PEER_TOKEN';
 async function resolveWith(a2aAgents: Record<string, unknown>) {
   const { createResolvers } = await import('#src/resolvers.js');
   const config = { llm: {}, a2aAgents } as unknown as GthConfig;
-  const tools = await createResolvers().resolveTools!(config);
+  const tools = await createResolvers(NO_AGENT_FILES).resolveTools!(config);
   return { config, tools };
 }
 
@@ -88,7 +92,7 @@ describe('GS2-125 — resolvers resolve a2aAgents headers', () => {
         llm: {},
         a2aAgents: { plain: { agentId: 'plain', agentUrl: 'http://127.0.0.1:1/a2a' } },
       } as unknown as GthConfig;
-      await createResolvers().resolveTools!(config, command, session as never);
+      await createResolvers(NO_AGENT_FILES).resolveTools!(config, command, session as never);
       expect(createA2AAgentToolMock).toHaveBeenCalledWith(expect.anything(), {
         answerRemoteApprovals: expected,
       });

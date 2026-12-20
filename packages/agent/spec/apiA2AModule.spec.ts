@@ -27,6 +27,18 @@ import type { StructuredToolInterface } from '@langchain/core/tools';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
 import { peekProjectDir, setProjectDir } from '@gaunt-sloth/core/utils/systemUtils.js';
 
+// GS2-124 — the production resolvers with markdown agent discovery seamed out, so this spec never
+// reads the agent files of the HOME it runs under (the unit suite's setup fails it if it does).
+vi.mock('#src/resolvers.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#src/resolvers.js')>();
+  const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
+  return {
+    ...actual,
+    createResolvers: (options?: Parameters<typeof actual.createResolvers>[0]) =>
+      actual.createResolvers({ discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS, ...options }),
+  };
+});
+
 vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@gaunt-sloth/core/utils/consoleUtils.js')>()),
   display: vi.fn(),

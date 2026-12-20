@@ -6,6 +6,8 @@ import {
   initialSubagentTree,
   initialTurnViewModel,
   recordApprovalDecision,
+  runningSubagentCount,
+  settleSubagentTree,
   turnReasoning,
   turnText,
   type ApprovalDecisionKind,
@@ -748,6 +750,8 @@ export function App(props: TuiAppProps): React.ReactElement {
         // would be too: both are in this synchronous block, and nothing between them enqueues.
         flushDecisionNotices();
         setLiveTurn(null);
+        // [[TUI-C113]] — a dispatch the turn did not see finish is over now; see settleSubagentTree.
+        setSubagents(settleSubagentTree);
         setRunning(false);
         runningRef.current = false;
         abortRef.current = null;
@@ -2444,6 +2448,7 @@ export function App(props: TuiAppProps): React.ReactElement {
               columns={terminalColumns}
               turnCount={turnCount}
               backgroundCount={backgroundCount}
+              subagentCount={runningSubagentCount(subagents)}
               debugHint={debugVisible && !debugFocused}
               approvals={
                 approvals

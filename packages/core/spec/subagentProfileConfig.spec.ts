@@ -266,4 +266,147 @@ describe('GS2-25 — resolveSubagentProfileConfig', () => {
     await initConfig({});
     expect(getSessionSubagentOverrides()).toEqual({});
   });
+
+  it('GS2-124 — records the session load’s customConfigPath too', async () => {
+    const parentFile = resolve(decoyRoot, 'parent.gsloth.config.json');
+    writeJson(parentFile, { llm: { type: 'vertexai', model: 'parent-model' } });
+    writeJson(resolve(projectRoot, '.gsloth.config.json'), {
+      llm: { type: 'vertexai', model: 'project-model' },
+    });
+    const { initConfig, getSessionSubagentOverrides } = await import('#src/config/loader.js');
+
+    await initConfig({ customConfigPath: parentFile });
+    expect(getSessionSubagentOverrides()).toEqual({ customConfigPath: parentFile });
+    await initConfig({});
+  });
+});
+
+describe('GS2-124 — resolveMarkdownAgentConfig', () => {
+  let projectRoot: string;
+  let homeRoot: string;
+  let decoyRoot: string;
+
+  const writeJson = (path: string, content: Record<string, unknown>) => {
+    mkdirSync(resolve(path, '..'), { recursive: true });
+    writeFileSync(path, JSON.stringify(content));
+  };
+  const projectProfile = (profile: string) =>
+    resolve(projectRoot, '.gsloth', '.gsloth-settings', profile, '.gsloth.config.json');
+  const modelOf = (config: { llm: unknown }) => (config.llm as { model?: string }).model;
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    projectRoot = mkdtempSync(resolve(tmpdir(), 'gs2-124-project-'));
+    homeRoot = mkdtempSync(resolve(tmpdir(), 'gs2-124-home-'));
+    decoyRoot = mkdtempSync(resolve(tmpdir(), 'gs2-124-decoy-'));
+    mkdirSync(resolve(projectRoot, '.git'), { recursive: true });
+    mkdirSync(resolve(homeRoot, '.gsloth'), { recursive: true });
+    mockCwd = projectRoot;
+    homeDirMock.dir = homeRoot;
+    const { setProjectDir } = await import('#src/utils/systemUtils.js');
+    setProjectDir(undefined);
+  });
+
+  afterEach(async () => {
+    const { setProjectDir } = await import('#src/utils/systemUtils.js');
+    const { resetConsoleLevel } = await import('#src/utils/consoleUtils.js');
+    setProjectDir(undefined);
+    resetConsoleLevel();
+    rmSync(projectRoot, { recursive: true, force: true });
+    rmSync(homeRoot, { recursive: true, force: true });
+    rmSync(decoyRoot, { recursive: true, force: true });
+  });
+
+  it('applies the model id on a JSON base and says so; the control without one keeps the base model', async () => {
+    writeJson(resolve(projectRoot, '.gsloth.config.json'), {
+      llm: { type: 'vertexai', model: 'parent-model' },
+    });
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    const withModel = await resolveMarkdownAgentConfig({ model: 'agent-model' }, {}, undefined);
+    expect(modelOf(withModel.config)).toBe('agent-model');
+    expect(withModel.modelApplied).toBe(true);
+
+    const control = await resolveMarkdownAgentConfig({}, {}, undefined);
+    expect(modelOf(control.config)).toBe('parent-model');
+    expect(control.modelApplied).toBe(false);
+  });
+
+  it('reports the model as not applied on a module config that builds its own model', async () => {
+    writeFileSync(
+      resolve(projectRoot, '.gsloth.config.mjs'),
+      'export async function configure() {\n' +
+        "  return { llm: { model: 'built-model', invoke: async () => 'x' } };\n" +
+        '}\n'
+    );
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    const result = await resolveMarkdownAgentConfig({ model: 'agent-model' }, {}, undefined);
+    expect(result.modelApplied).toBe(false);
+    expect(modelOf(result.config)).toBe('built-model');
+  });
+
+  it('with no profile, runs on the parent session’s own config: its profile and its --config file', async () => {
+    writeJson(projectProfile('parent-profile'), {
+      llm: { type: 'vertexai', model: 'parent-profile-model' },
+    });
+    writeJson(resolve(projectRoot, '.gsloth.config.json'), {
+      llm: { type: 'vertexai', model: 'plain-model' },
+    });
+    const parentFile = resolve(decoyRoot, 'parent.gsloth.config.json');
+    writeJson(parentFile, { llm: { type: 'vertexai', model: 'parent-file-model' } });
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    const viaProfile = await resolveMarkdownAgentConfig({}, {}, 'parent-profile');
+    expect(modelOf(viaProfile.config)).toBe('parent-profile-model');
+
+    const viaFile = await resolveMarkdownAgentConfig(
+      {},
+      { customConfigPath: parentFile },
+      undefined
+    );
+    expect(modelOf(viaFile.config)).toBe('parent-file-model');
+  });
+
+  it('with a profile, resolves that profile and ignores the parent’s --config file', async () => {
+    writeJson(projectProfile('fast'), { llm: { type: 'vertexai', model: 'fast-model' } });
+    const parentFile = resolve(decoyRoot, 'parent.gsloth.config.json');
+    writeJson(parentFile, { llm: { type: 'vertexai', model: 'parent-file-model' } });
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    // No `model` in the request: the model read back can come only from the file that was loaded,
+    // so it tells the profile apart from the parent's --config file.
+    const result = await resolveMarkdownAgentConfig(
+      { profile: 'fast' },
+      { customConfigPath: parentFile },
+      'parent-profile'
+    );
+    expect(modelOf(result.config)).toBe('fast-model');
+    expect(result.modelApplied).toBe(false);
+    expect(result.ownLayer).toEqual({ layer: 'profile-own' });
+  });
+
+  it('with a profile and a model, the model is applied over that profile', async () => {
+    writeJson(projectProfile('fast'), { llm: { type: 'vertexai', model: 'fast-model' } });
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    const result = await resolveMarkdownAgentConfig(
+      { profile: 'fast', model: 'fast-model-2' },
+      {},
+      'parent-profile'
+    );
+    expect(modelOf(result.config)).toBe('fast-model-2');
+    expect(result.modelApplied).toBe(true);
+  });
+
+  it('leaves the session project dir exactly as it was', async () => {
+    writeJson(resolve(projectRoot, '.gsloth.config.json'), {
+      llm: { type: 'vertexai', model: 'parent-model' },
+    });
+    const { setProjectDir, peekProjectDir } = await import('#src/utils/systemUtils.js');
+    setProjectDir(decoyRoot);
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+    await resolveMarkdownAgentConfig({ model: 'agent-model' }, {}, undefined);
+    expect(peekProjectDir()).toBe(resolve(decoyRoot));
+  });
 });

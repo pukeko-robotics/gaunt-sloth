@@ -517,6 +517,41 @@
       "arity": 0
     },
     {
+      "name": "MarkdownAgentConfig",
+      "file": "config/loader.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownAgentConfigRequest",
+      "file": "config/loader.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownAgentDiscovery",
+      "file": "config/markdownAgents.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownAgentFault",
+      "file": "config/markdownAgents.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownAgentScope",
+      "file": "config/markdownAgents.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownAgentSpec",
+      "file": "config/markdownAgents.d.ts",
+      "arity": 0
+    },
+    {
+      "name": "MarkdownSubagentDispatch",
+      "file": "core/subagentOffer.d.ts",
+      "arity": 0
+    },
+    {
       "name": "McpApprovalsConfig",
       "file": "config/shell-policy.d.ts",
       "arity": 0

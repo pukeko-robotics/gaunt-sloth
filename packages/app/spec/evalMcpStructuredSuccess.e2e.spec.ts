@@ -25,6 +25,18 @@ import { StatusLevel } from '@gaunt-sloth/core/core/types.js';
 import { resetConsoleLevel, setConsoleLevel } from '@gaunt-sloth/core/utils/consoleLevel.js';
 import { peekProjectDir, setProjectDir } from '@gaunt-sloth/core/utils/systemUtils.js';
 
+// GS2-124 — the production resolvers with markdown agent discovery seamed out, so this spec never
+// reads the agent files of the HOME it runs under (the unit suite's setup fails it if it does).
+vi.mock('@gaunt-sloth/agent/resolvers.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@gaunt-sloth/agent/resolvers.js')>();
+  const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
+  return {
+    ...actual,
+    createResolvers: (options?: Parameters<typeof actual.createResolvers>[0]) =>
+      actual.createResolvers({ discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS, ...options }),
+  };
+});
+
 const FIXTURE = fileURLToPath(
   new URL('../../agent/spec/mcp/namedToolsStdioServer.mjs', import.meta.url)
 );

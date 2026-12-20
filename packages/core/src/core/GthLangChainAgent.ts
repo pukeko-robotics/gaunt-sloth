@@ -898,6 +898,8 @@ export function createContextGuardMiddleware(options: ContextGuardOptions) {
 export class GthLangChainAgent extends GthAbstractAgent {
   /** GS2-25 — the checkpointer of the last {@link init}, lent to tools through the session. */
   private checkpointer: BaseCheckpointSaver | undefined;
+  /** GS2-124 — the markdown agent prompt of the last {@link init}; see `GthAgentInitOptions`. */
+  private subagentPrompt: string | undefined;
 
   async init(
     command: GthCommand | undefined,
@@ -912,6 +914,7 @@ export class GthLangChainAgent extends GthAbstractAgent {
     this.displayCommand = options?.displayCommand;
     // Only `true` counts: an untyped caller passing `false` must not narrow the gate.
     this.answersApprovalsOverride = options?.answersApprovals === true ? true : undefined;
+    this.subagentPrompt = options?.subagentPrompt;
     debugLog(`GthLangChainAgent.init called with command: ${command || 'default'}`);
 
     // Merge command-specific filesystem config if provided
@@ -1518,7 +1521,7 @@ export class GthLangChainAgent extends GthAbstractAgent {
     // prompt — so a command left out of the selection can no longer be served the chat prompt by
     // silent default.
     const modePrompt = readModePrompt(this.command, this.config);
-    const systemMessages = buildSystemMessages(this.config, modePrompt);
+    const systemMessages = buildSystemMessages(this.config, modePrompt, this.subagentPrompt);
     const baseSystemPrompt =
       typeof systemMessages[0]?.content === 'string' ? systemMessages[0].content : undefined;
 

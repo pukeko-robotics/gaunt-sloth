@@ -39,6 +39,7 @@ import type { StatusLevel, StatusUpdateCallback } from '@gaunt-sloth/core/core/t
 import { MCP_TOOL_NAME_PREFIX } from '@gaunt-sloth/core/constants.js';
 import { getSessionSubagentOverrides } from '@gaunt-sloth/core/config/loader.js';
 import {
+  defaultDiscovery,
   planSubagentOffer,
   type PlanSubagentOfferOptions,
   type SubagentOffer,
@@ -49,6 +50,10 @@ import type { GthSubagentToolSession } from '#src/modules/a2a/subagentTool.js';
 export interface CreateResolversOptions {
   /** How a subagent's profile is resolved. Defaults to core's side-effect-free resolver. */
   resolveSubagentProfile?: PlanSubagentOfferOptions['resolveProfile'];
+  /** Which markdown agent files exist. Defaults to the project's and the home dir's. */
+  discoverMarkdownAgents?: PlanSubagentOfferOptions['discoverAgents'];
+  /** How a markdown agent's base config is resolved. Defaults to core's side-effect-free resolver. */
+  resolveMarkdownAgent?: PlanSubagentOfferOptions['resolveMarkdownAgent'];
   /** Where a subagent's status lines go. Defaults to dropping them. */
   subagentStatusSink?: StatusUpdateCallback;
 }
@@ -240,10 +245,15 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     subagentSession = undefined;
     subagentOffer = undefined;
     await previous?.sweep();
-    if (session && (config.subagents?.length ?? 0) > 0) {
+    // GS2-124 — planned whenever a session is lent, not only when `subagents` is declared: the
+    // markdown agent files are declarations too, and `planSubagentOffer` returns nothing when
+    // neither source declares anything.
+    if (session) {
       subagentOffer = await planSubagentOffer(config, command, {
         overrides: getSessionSubagentOverrides(),
         resolveProfile: options.resolveSubagentProfile,
+        discoverAgents: options.discoverMarkdownAgents,
+        resolveMarkdownAgent: options.resolveMarkdownAgent,
       });
       if (subagentOffer && subagentOffer.offered.length > 0) {
         const { GthSubagentToolSession } = await import('#src/modules/a2a/subagentTool.js');
@@ -312,6 +322,8 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     getMcpConnectionFailures,
     getMcpToolBindings,
     getSubagentOffer: () => subagentOffer,
+    discoverSubagentFiles: () =>
+      (options.discoverMarkdownAgents ?? defaultDiscovery)(getSessionSubagentOverrides()),
     onTurnBoundary: async () => {
       await subagentSession?.sweep();
     },
