@@ -173,7 +173,12 @@ import {
 } from '#src/utils/debugUtils.js';
 import { updateCrashContext } from '#src/utils/crashHandler.js';
 import { setToolDisplayConfig } from '#src/core/toolDisplay.js';
-import { describeSubagentRefusal, type RefusedSubagent } from '#src/core/subagentOffer.js';
+import {
+  describeSubagentRefusal,
+  refusalsForUnplannedAgents,
+  type RefusedSubagent,
+} from '#src/core/subagentOffer.js';
+import { NO_MARKDOWN_AGENTS } from '#src/config/markdownAgents.js';
 import { SUBAGENT_TOOL_NAME } from '#src/config/shell-policy.js';
 import type { CompactConversationOptions, ConversationCompaction } from '#src/core/compaction.js';
 import type { AutocompactStatus } from '#src/core/compactionThreshold.js';
@@ -1383,14 +1388,21 @@ export class GthAgentRunner {
   private warnIfSubagentsCannotBeHonored(config: GthConfig, command: GthCommand | undefined): void {
     const specs = config.subagents ?? [];
     const offer = this.resolvers?.getSubagentOffer?.();
+    // GS2-124 — `allowedTools: []` skips tool resolution, so no offer is planned and the agent
+    // files are known only by reading them here. Asked only on that path: anywhere else the offer
+    // already covers them, and resolvers that build no `gth_subagent` have nothing to report.
+    const toolsDisabled = Array.isArray(config.allowedTools) && config.allowedTools.length === 0;
+    const unplannedFiles =
+      !offer && toolsDisabled
+        ? refusalsForUnplannedAgents(
+            this.resolvers?.discoverSubagentFiles?.() ?? NO_MARKDOWN_AGENTS
+          )
+        : [];
     // GS2-124 — markdown agent files are declarations too, and only the offer knows about them,
     // so an offer with nothing in `subagents` still has its refusals reported.
-    if (specs.length === 0 && !offer) return;
+    if (specs.length === 0 && !offer && unplannedFiles.length === 0) return;
     const scope = command ? `the ${command} command` : 'this run';
     const bound = this.agent?.getRegisteredToolNames?.() ?? [];
-    // With no offer the resolvers do not plan subagents at all. Only the config entries can be
-    // named then: finding the markdown agents would take a second directory scan here, outside
-    // the one decision the offer exists to be.
     const refused: RefusedSubagent[] = offer
       ? [
           ...offer.refused,
@@ -1402,7 +1414,7 @@ export class GthAgentRunner {
                 ...(markdown ? { source: markdown.source } : {}),
               }))),
         ]
-      : specs.map((spec) => ({ spec, reason: 'not-bound' as const }));
+      : [...specs.map((spec) => ({ spec, reason: 'not-bound' as const })), ...unplannedFiles];
     for (const entry of refused) {
       this.statusUpdate(
         StatusLevel.WARNING,

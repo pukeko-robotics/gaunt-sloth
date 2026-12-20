@@ -869,6 +869,27 @@ describe('GS2-124 — a markdown agent dispatch runs its own prompt and its own 
   );
 
   it(
+    'a listed tool the per-dispatch list left out is not reported as one the session lacks',
+    async () => {
+      const parentTools = await parentToolsFor(baseConfig());
+      const notices: string[] = [];
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools,
+        standingTools: ['read_file', 'list_directory'],
+        statusSink: (_level, message) => notices.push(message),
+      });
+      const done = (await transport.sendMessage(
+        dispatch('x', { subagent: 'helper', tools: ['read_file'] })
+      )) as Task;
+      expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+      expect(boundNames(model)).toEqual(['read_file']);
+      expect(notices.join('\n')).not.toMatch(/left out/);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
     'an empty list means no tools at all',
     async () => {
       const parentTools = await parentToolsFor(baseConfig());

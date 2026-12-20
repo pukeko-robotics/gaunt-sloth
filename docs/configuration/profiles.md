@@ -299,8 +299,9 @@ You search this codebase. Answer with file paths and line numbers, and do not ed
 ```
 
 The next `gth code` session offers `finder` through `gth_subagent`, beside any `subagents` entries.
-Files are read from `.gsloth/agents/` in the project and from `~/.gsloth/agents/`, direct children
-ending in `.md` only. A project file hides a global file of the same name, and a `--global` run reads
+Files are read from `.gsloth/agents/` in the project and from `~/.gsloth/agents/`. Only regular
+files directly in that directory whose names end in `.md` are read: subdirectories and symlinked
+files are ignored, so copy a shared agent file in rather than linking it. A project file hides a global file of the same name, and a `--global` run reads
 only `~/.gsloth/agents/`.
 
 | Key | Required | Meaning |

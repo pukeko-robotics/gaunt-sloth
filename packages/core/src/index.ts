@@ -10,6 +10,13 @@ export type {
   SubagentOffer,
   SubagentRefusalReason,
 } from '#src/core/subagentOffer.js';
+// GS2-124 — reachable from `AgentResolvers.discoverSubagentFiles`. Types only, as above.
+export type {
+  MarkdownAgentDiscovery,
+  MarkdownAgentFault,
+  MarkdownAgentScope,
+  MarkdownAgentSpec,
+} from '#src/config/markdownAgents.js';
 export * from '#src/core/compaction.js';
 // EXT-161 — the preventive compaction threshold and the window resolution behind it, re-exported as
 // TYPES only: both are reachable from `GthAgentInterface.autocompact`, so an embedder that names

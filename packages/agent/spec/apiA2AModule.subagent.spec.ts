@@ -39,13 +39,16 @@ vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
 /** The child profile's resolved config, set per cell. */
 let childConfig: GthConfig | undefined;
 
-// The production resolvers, with only the child profile lookup replaced.
+// The production resolvers, with the child profile lookup replaced and (GS2-124) markdown agent
+// discovery seamed out, so the HOME the suite runs under is never read.
 vi.mock('#src/resolvers.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('#src/resolvers.js')>();
+  const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
   return {
     ...actual,
     createResolvers: (options?: Parameters<typeof actual.createResolvers>[0]) =>
       actual.createResolvers({
+        discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS,
         ...options,
         resolveSubagentProfile: async () => {
           if (!childConfig) throw new Error('no child profile in this cell');

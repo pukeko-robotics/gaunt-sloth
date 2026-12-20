@@ -179,6 +179,18 @@ describe('GS2-124 — the frontmatter', () => {
   });
 });
 
+/** A project-scope file reference for {@link parseMarkdownAgent} called directly. */
+const fileRef = (fileName: string) => ({
+  source: resolve(projectAgents(), fileName),
+  displayPath: join('.gsloth', 'agents', fileName),
+  scope: 'project' as const,
+  stem: fileName.replace(/\.md$/, ''),
+});
+
+/** The fault a parse refused the file with, or undefined when it parsed. */
+const faultOf = (result: import('#src/config/markdownAgents.js').MarkdownAgentParseResult) =>
+  result.ok ? undefined : result.fault;
+
 /** One malformed file beside a valid one, refused through the offer with path and field named. */
 const LOAD_FAULTS: [string, string, string][] = [
   ['no delimiters', 'description: Missing delimiters.\nBody.\n', 'frontmatter'],
@@ -214,6 +226,40 @@ describe('GS2-124 — a malformed file is refused with its file and field named'
     });
   }
 
+  it('a permission key is told why it is refused and what to use instead', async () => {
+    const { parseMarkdownAgent } = await import('#src/config/markdownAgents.js');
+    for (const key of ['permissions: all', 'allowedTools: [x]']) {
+      const result = parseMarkdownAgent(agent('Perms.', 'Body.', `${key}\n`), fileRef('p.md'));
+      expect(faultOf(result)?.reason).toContain("judged by the parent session's approval rules");
+      expect(faultOf(result)?.reason).toContain('Use "tools" to narrow');
+      expect(faultOf(result)?.reason).not.toContain('is not a supported key');
+    }
+  });
+
+  it('a YAML failure that is not a parse error is still a frontmatter fault, never a throw', async () => {
+    // An alias bomb: the yaml package refuses it with a ReferenceError, not a YAMLParseError.
+    const lines = ['a: &a [x, x, x, x, x, x, x, x, x, x]'];
+    for (let i = 0; i < 8; i++) {
+      const prev = String.fromCharCode(97 + i);
+      const next = String.fromCharCode(98 + i);
+      lines.push(`${next}: &${next} [${Array(10).fill(`*${prev}`).join(', ')}]`);
+    }
+    const text = `---\n${lines.join('\n')}\ndescription: Bomb.\n---\nBody.\n`;
+    const { parseMarkdownAgent } = await import('#src/config/markdownAgents.js');
+    const result = parseMarkdownAgent(text, fileRef('bomb.md'));
+    expect(faultOf(result)?.field).toBe('frontmatter');
+    expect(faultOf(result)?.reason).toMatch(/^could not be read: ReferenceError: Excessive alias/);
+  });
+
+  it('a description of the wrong type says so, and a missing one says it is required', async () => {
+    const { parseMarkdownAgent } = await import('#src/config/markdownAgents.js');
+    const typed = parseMarkdownAgent('---\ndescription: 5\n---\nBody.\n', fileRef('t.md'));
+    expect(faultOf(typed)?.field).toBe('description');
+    expect(faultOf(typed)?.reason).toBe('must be a string');
+    const missing = parseMarkdownAgent('---\nname: nodesc\n---\nBody.\n', fileRef('m.md'));
+    expect(faultOf(missing)?.reason).toMatch(/^is required/);
+  });
+
   it('bad YAML names the file line it failed on', async () => {
     write(projectAgents(), 'broken.md', '---\ndescription: ok\nname: [unclosed\n---\nBody.\n');
     const { faults } = await discover();
@@ -243,10 +289,13 @@ beforeEach(async () => {
 });
 
 /** A base-config resolution stub. A profile named `js` stands for a module config. */
-function resolveStub(extra: { missing?: string; optedOut?: boolean } = {}) {
+function resolveStub(extra: { missing?: string; optedOut?: boolean; baseFails?: boolean } = {}) {
   return vi.fn(async (request: { profile?: string; model?: string }) => {
     if (request.profile !== undefined && request.profile === extra.missing) {
       throw new Error(`Profile "${request.profile}" not found`);
+    }
+    if (request.profile === undefined && extra.baseFails) {
+      throw new Error('BASE-CONFIG-BROKEN');
     }
     return {
       config: (extra.optedOut ? { availableAsSubagent: false } : {}) as unknown as GthConfig,
@@ -333,6 +382,19 @@ describe('GS2-124 — the offer for markdown agents', () => {
     const warning = describeSubagentRefusal(offer!.refused[0], 'the code command');
     expect(warning).toContain('field "profile"');
     expect(warning).toContain('Profile "missing" not found');
+  });
+
+  it('a profile-less agent whose session config fails is not reported against a "profile" field', async () => {
+    write(projectAgents(), 'plain.md', agent('Plain.'));
+    const { describeSubagentRefusal } = await import('#src/core/subagentOffer.js');
+    const offer = await plan({}, resolveStub({ baseFails: true }));
+    expect(offer?.refused.map((e) => [e.reason, e.field])).toEqual([
+      ['profile-not-found', undefined],
+    ]);
+    const warning = describeSubagentRefusal(offer!.refused[0], 'the code command');
+    expect(warning).not.toContain('field "profile"');
+    expect(warning).toContain('the session config could not be loaded (BASE-CONFIG-BROKEN)');
+    expect(warning).toContain(join('.gsloth', 'agents', 'plain.md'));
   });
 
   it('availableAsSubagent: false in the file, or in the base config, keeps the agent unoffered', async () => {

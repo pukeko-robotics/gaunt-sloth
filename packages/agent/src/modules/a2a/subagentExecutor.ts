@@ -463,18 +463,21 @@ export class GthSubagentExecutor implements AgentExecutor {
     const base = createResolvers();
     const resolvers: AgentResolvers = {
       resolveTools: async (config, command) => {
+        const parentTools = parent.boundTools();
         const kept = selectSubagentTools({
           childCandidates: await getDefaultTools(config, command),
           childConfigToolNames: childOwnToolNames,
           childMcpServers: Object.keys(config.mcpServers ?? {}),
           childA2aAgentIds: a2aAgentIds(config),
-          parentTools: parent.boundTools(),
+          parentTools,
           parentMcpToolBindings: parent.mcpToolBindings(),
           restriction: request.tools,
           standingTools: target.standingTools,
         });
-        const keptNames = new Set(kept.map((tool) => tool.name));
-        const dropped = (target.standingTools ?? []).filter((name) => !keptNames.has(name));
+        // Measured against what the parent bound, not against what was kept: a name the model's
+        // per-dispatch `tools` left out is the model's choice, not something this session lacks.
+        const parentNames = new Set(parentTools.map((tool) => tool?.name));
+        const dropped = (target.standingTools ?? []).filter((name) => !parentNames.has(name));
         if (dropped.length > 0) {
           statusSink(
             StatusLevel.INFO,

@@ -189,7 +189,9 @@ export default defineConfig({
     // why it clamps via the shipped hook instead of pinning FORCE_COLOR=0 in `env` — those are
     // NOT equivalent; FORCE_COLOR=0 is rung 1 of the CFG-30 ladder several specs exercise.
     // Relative, not an absolute path literal, so the Windows cell resolves it too.
-    setupFiles: ['./packages/app/vitest.setup.ts'],
+    // GS2-124 — the second file fails any spec whose markdown agent discovery reaches the real
+    // ~/.gsloth/agents; see the file for why.
+    setupFiles: ['./packages/app/vitest.setup.ts', './packages/core/vitest.setup.ts'],
     // A read-only tripwire over the developer's real ~/.gsloth/history.db store, whether it is
     // still the old single file or the directory it is split into: every file under it is
     // fingerprinted before the suite, and the run fails in teardown, naming the path, if a spec

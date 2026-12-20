@@ -39,6 +39,7 @@ import type { StatusLevel, StatusUpdateCallback } from '@gaunt-sloth/core/core/t
 import { MCP_TOOL_NAME_PREFIX } from '@gaunt-sloth/core/constants.js';
 import { getSessionSubagentOverrides } from '@gaunt-sloth/core/config/loader.js';
 import {
+  defaultDiscovery,
   planSubagentOffer,
   type PlanSubagentOfferOptions,
   type SubagentOffer,
@@ -321,6 +322,8 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     getMcpConnectionFailures,
     getMcpToolBindings,
     getSubagentOffer: () => subagentOffer,
+    discoverSubagentFiles: () =>
+      (options.discoverMarkdownAgents ?? defaultDiscovery)(getSessionSubagentOverrides()),
     onTurnBoundary: async () => {
       await subagentSession?.sweep();
     },

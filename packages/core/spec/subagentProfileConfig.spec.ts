@@ -374,13 +374,29 @@ describe('GS2-124 — resolveMarkdownAgentConfig', () => {
     writeJson(parentFile, { llm: { type: 'vertexai', model: 'parent-file-model' } });
     const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
 
+    // No `model` in the request: the model read back can come only from the file that was loaded,
+    // so it tells the profile apart from the parent's --config file.
     const result = await resolveMarkdownAgentConfig(
-      { profile: 'fast', model: 'fast-model-2' },
+      { profile: 'fast' },
       { customConfigPath: parentFile },
       'parent-profile'
     );
-    expect(modelOf(result.config)).toBe('fast-model-2');
+    expect(modelOf(result.config)).toBe('fast-model');
+    expect(result.modelApplied).toBe(false);
     expect(result.ownLayer).toEqual({ layer: 'profile-own' });
+  });
+
+  it('with a profile and a model, the model is applied over that profile', async () => {
+    writeJson(projectProfile('fast'), { llm: { type: 'vertexai', model: 'fast-model' } });
+    const { resolveMarkdownAgentConfig } = await import('#src/config/loader.js');
+
+    const result = await resolveMarkdownAgentConfig(
+      { profile: 'fast', model: 'fast-model-2' },
+      {},
+      'parent-profile'
+    );
+    expect(modelOf(result.config)).toBe('fast-model-2');
+    expect(result.modelApplied).toBe(true);
   });
 
   it('leaves the session project dir exactly as it was', async () => {

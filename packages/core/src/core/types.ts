@@ -8,6 +8,7 @@ import type { RaterNegotiationRound, ShellSafetyVerdict } from '#src/core/shell/
 import type { GthOutstandingWork } from '#src/core/outstandingWork.js';
 import type { GthRunRecapSource } from '#src/core/runRecap.js';
 import type { SubagentOffer } from '#src/core/subagentOffer.js';
+import type { MarkdownAgentDiscovery } from '#src/config/markdownAgents.js';
 import type {
   GthFinishReasonObservation,
   GthTerminationReason,
@@ -1331,6 +1332,13 @@ export interface AgentResolvers {
    * reads this, so the warnings and the tool's presence come from one decision.
    */
   getSubagentOffer?(): SubagentOffer | undefined;
+  /**
+   * GS2-124 — the markdown agent files these resolvers would offer, read without planning an
+   * offer. The runner asks only when no {@link ToolsResolver} call ran (`allowedTools: []`), so an
+   * agent file is reported on that path as a `subagents` entry is. Optional: resolvers that never
+   * build `gth_subagent` omit it.
+   */
+  discoverSubagentFiles?(): MarkdownAgentDiscovery;
   /**
    * GS2-25 — a turn has ended or the conversation thread has moved (`/clear`, a thread reset, a
    * resume). Resolvers that hold per-turn work, such as a subagent parked on an approval, cancel

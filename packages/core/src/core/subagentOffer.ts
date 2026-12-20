@@ -221,7 +221,7 @@ export async function planSubagentOffer(
         spec,
         reason: 'profile-not-found',
         source,
-        field: 'profile',
+        ...(agent.profile !== undefined ? { field: 'profile' } : {}),
         detail: error instanceof Error ? error.message : String(error),
       });
       continue;
@@ -254,8 +254,32 @@ export async function planSubagentOffer(
   return { offered, refused };
 }
 
+/**
+ * The refusals for agent files when no offer was planned because the run resolved no tools
+ * (`allowedTools: []`): a malformed file as `malformed`, a valid one as `not-bound`, so each file
+ * gets the warning a `subagents` entry gets on the same run.
+ */
+export function refusalsForUnplannedAgents(
+  discovery: MarkdownAgentDiscovery
+): readonly RefusedSubagent[] {
+  return [
+    ...discovery.agents.map((agent) => ({
+      spec: markdownSpec(agent),
+      reason: 'not-bound' as const,
+      source: agent.displayPath,
+    })),
+    ...discovery.faults.map((fault) => ({
+      spec: { name: fault.name, profile: '' },
+      reason: 'malformed' as const,
+      source: fault.displayPath,
+      field: fault.field,
+      detail: fault.reason,
+    })),
+  ];
+}
+
 /** The production discovery: project and home dirs, the project skipped on a `--global` run. */
-function defaultDiscovery(overrides: CommandLineConfigOverrides): MarkdownAgentDiscovery {
+export function defaultDiscovery(overrides: CommandLineConfigOverrides): MarkdownAgentDiscovery {
   return discoverMarkdownAgents({ global: overrides.global === true });
 }
 
@@ -295,7 +319,9 @@ function describeMarkdownRefusal(refused: RefusedSubagent, source: string, scope
     case 'malformed':
       return `${head}: field "${refused.field ?? 'frontmatter'}" ${refused.detail ?? 'is invalid'}.`;
     case 'profile-not-found':
-      return `${head}: field "profile": ${base} could not be loaded (${refused.detail ?? 'unknown error'}).`;
+      return refused.field === 'profile'
+        ? `${head}: field "profile": ${base} could not be loaded (${refused.detail ?? 'unknown error'}).`
+        : `${head}: ${base} could not be loaded (${refused.detail ?? 'unknown error'}).`;
     case 'model-not-applicable':
       return (
         `${head}: field "model" cannot be applied, because ${base} is a JS/MJS/TS config that ` +

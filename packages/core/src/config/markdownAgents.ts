@@ -72,7 +72,12 @@ const markdownAgentFrontmatterSchema = z.strictObject({
     )
     .optional(),
   description: z
-    .string({ error: 'is required (a non-empty string shown to the model)' })
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? 'is required (a non-empty string shown to the model)'
+          : 'must be a string',
+    })
     .trim()
     .min(1, 'is required (a non-empty string shown to the model)'),
   profile: z.string().trim().min(1, 'must be a non-empty profile name').optional(),
