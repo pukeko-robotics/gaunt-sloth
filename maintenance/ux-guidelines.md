@@ -815,7 +815,9 @@ row and never draws this line.
   session context — **mode · model (provider) · turn counter · ready** — when idle, plus
   **`bg: N`** after the turn counter while N background commands are running (absent at zero, and
   clipped before the turn counter when the row is too narrow); a spinner +
-  `Thinking… (Esc to interrupt)` while a turn runs. Keep it to one line and free of streaming
+  `Thinking… (Esc to interrupt)` while a turn runs, followed by **`subagents: N`** while N subagent
+  dispatches are running (absent at zero, on the running row because a dispatch only runs inside a
+  turn, and last on it so it is clipped before the interrupt hint). Keep it to one line and free of streaming
   progress (that belongs to the live turn) so it never flickers. **The running label names a
   different wait when there is one (DL-1, DL-4):** the `activity` prop replaces `Thinking…` while
   something other than the model holds the turn, so a rated command is not reported as the model
