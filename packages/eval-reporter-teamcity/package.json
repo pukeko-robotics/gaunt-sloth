@@ -44,7 +44,7 @@
     "@gaunt-sloth/batch": "*"
   },
   "devDependencies": {
-    "@gaunt-sloth/batch": "2.5.0"
+    "@gaunt-sloth/batch": "^2.6.0"
   },
   "publishConfig": {
     "access": "public",

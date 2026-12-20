@@ -10,7 +10,7 @@
     "eval:broken": "./run.sh --broken"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "zod": "^4.6.7"
   }
 }
