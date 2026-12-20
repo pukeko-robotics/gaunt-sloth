@@ -19,7 +19,7 @@ import { displayWarning } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { getCurrentWorkDir } from '@gaunt-sloth/core/utils/systemUtils.js';
 import { GthCommand } from '@gaunt-sloth/core/core/types.js';
 import GthDevToolkit from '#src/tools/GthDevToolkit.js';
-import GthCustomToolkit from '#src/tools/GthCustomToolkit.js';
+import GthCustomToolkit, { type CustomToolValidationFailure } from '#src/tools/GthCustomToolkit.js';
 import { resolveCommandEnvPolicy, type CommandEnvPolicy } from '#src/tools/shell/env.js';
 
 /**
@@ -137,8 +137,30 @@ function getCustomTools(
   }
 
   // Create toolkit with the determined config
-  const toolkit = new GthCustomToolkit(toolsConfig, commandEnv);
+  const toolkit = new GthCustomToolkit(toolsConfig, commandEnv, {
+    onValidationFailure: customToolValidationFailureFor(command),
+  });
   return toolkit.getTools();
+}
+
+/**
+ * Whether a custom tool whose arguments fail validation asks the console or is refused, decided
+ * from the command the tools are built for.
+ *
+ * `api` is refused: it is the command of every runner that serves a remote caller (`gth api a2a`,
+ * `gth api ag-ui`, and the agent `/a2a expose` serves from inside an interactive session), and
+ * none of those has a person at its keyboard who asked for the call. Every other command keeps the
+ * prompt.
+ *
+ * Decided from the command, not from `stdin.isTTY`: a server started from a terminal has a TTY on
+ * stdin, and `/a2a expose` runs inside a session whose stdin is a TTY that belongs to someone else.
+ * A TTY says a console exists, not that its owner is the one this call is for. The command says
+ * who the run serves, which is the question here.
+ */
+export function customToolValidationFailureFor(
+  command: GthCommand | undefined
+): CustomToolValidationFailure {
+  return command === 'api' ? 'refuse' : 'prompt';
 }
 
 /**

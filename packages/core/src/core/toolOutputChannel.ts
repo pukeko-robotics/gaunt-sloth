@@ -37,9 +37,21 @@ import {
   emitSubagentEvent,
   subscribeSubagentEvents,
 } from '#src/core/subagentEventChannel.js';
-import type { AgentStreamEvent } from '#src/core/types.js';
+import { currentServedOutputScope } from '#src/core/servedOutputScope.js';
+import { StatusLevel, type AgentStreamEvent } from '#src/core/types.js';
 import { displayError, displayInfo, displayWarning } from '#src/utils/consoleUtils.js';
 import { stdout } from '#src/utils/systemUtils.js';
+
+/**
+ * The status level each kind of chunk reaches a served agent's sink at. A child's raw output is
+ * `DEBUG` rather than `STREAM`: `STREAM` is the model's own text, which a sink may drop.
+ */
+const SERVED_CHUNK_LEVEL: Record<GthToolOutputChunk['kind'], StatusLevel> = {
+  notice: StatusLevel.INFO,
+  output: StatusLevel.DEBUG,
+  warning: StatusLevel.WARNING,
+  error: StatusLevel.ERROR,
+};
 
 /** One emitted piece of live tool output, attributed to the tool (and call) that produced it. */
 export interface GthToolOutputChunk {
@@ -125,6 +137,17 @@ export function setToolOutputSuppressed(value: boolean): void {
  * through to the default sink: a subagent's working stays out of the parent's surface.
  */
 export function emitToolOutput(chunk: GthToolOutputChunk): void {
+  // GS2-123 — an agent served from inside an interactive session (`/a2a expose`) shares this
+  // process, so its tools call this very function, and the listener below is the person's own
+  // live turn. Its output goes to the served agent's status sink instead, ahead of every other
+  // route, so a remote caller's tool output never lands in the person's turn or on their screen.
+  // Ahead of the subagent check too: a served agent's subagent is still the served agent's.
+  // See `servedOutputScope.ts`.
+  const served = currentServedOutputScope();
+  if (served) {
+    served.sink(SERVED_CHUNK_LEVEL[chunk.kind], chunk.text);
+    return;
+  }
   const subagent = currentSubagentScope();
   if (subagent) {
     emitSubagentEvent(subagent.parentId, toEvent(chunk));

@@ -94,6 +94,10 @@
       "kind": "function"
     },
     {
+      "name": "customToolValidationFailureFor",
+      "kind": "function"
+    },
+    {
       "name": "fetchWithHeaders",
       "kind": "function"
     },

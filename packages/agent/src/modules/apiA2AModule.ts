@@ -82,6 +82,7 @@ import {
   displayWarning,
 } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { createResolvers } from '#src/resolvers.js';
+import { runInServedOutputScope } from '@gaunt-sloth/core/core/servedOutputScope.js';
 import { GthServedExecutor, type ServedTaskEvent } from '#src/modules/a2a/servedExecutor.js';
 import { StatusLevel, type StatusUpdateCallback } from '@gaunt-sloth/core/core/types.js';
 import { CALLER_APPROVALS_EXTENSION } from '#src/modules/a2a/callerApprovals.js';
@@ -357,6 +358,12 @@ export interface A2AServerOptions {
    * interactive session passes one, because a served agent writing to stdout would scribble over
    * the TUI's frame or the readline prompt. The runners' raw model stream arrives here too, at
    * `StatusLevel.STREAM`; the caller of the task receives it over A2A already.
+   *
+   * Passing one also says that the server shares its process with a session it does not belong
+   * to, so everything else the served agent produces is kept off that session too: the resolvers'
+   * MCP lines, a gate profile's announcement, its tools' live output and `gth_status_update`, and
+   * the process-wide display and crash state the session's own runner registered. Without one
+   * (`gth api a2a`), the server is the only agent in its process and prints as it always has.
    */
   statusCallback?: StatusUpdateCallback;
   /** Told of each served task's transitions. See {@link ServedTaskEvent}. */
@@ -455,10 +462,22 @@ export async function startA2AServerHandle(
   // One runner per principal (see `GthServedExecutor`). Each gets its own resolvers, so its own
   // subagent slot. Built under `api`, with `answersApprovals`, so the agent interrupts on the
   // full gated set and the runner's gate decides each call.
+  //
+  // GS2-123 — with a sink, the server runs inside an interactive session's process, and nothing
+  // the served agent produces may reach that session's screen or its live turn: the person is
+  // told of each served task by one transcript line, and a remote caller's conversation is not
+  // theirs to read. So the resolvers, the runner and every task's run are each pointed at the
+  // sink as well (see `A2AServerOptions.statusCallback`).
   const createRunner = async () => {
-    const runner = new GthAgentRunner(sink ?? defaultStatusCallback, createResolvers());
+    const runner = new GthAgentRunner(
+      sink ?? defaultStatusCallback,
+      createResolvers(sink ? { statusSink: sink } : {})
+    );
     try {
-      await runner.init(A2A_AGENT_COMMAND, config, checkpointer, { answersApprovals: true });
+      await runner.init(A2A_AGENT_COMMAND, config, checkpointer, {
+        answersApprovals: true,
+        ...(sink ? { sharesProcess: true as const } : {}),
+      });
     } catch (error) {
       await runner.cleanup().catch(() => undefined);
       throw error;
@@ -474,6 +493,7 @@ export async function startA2AServerHandle(
     approvalMode: a2a.approvalMode,
     spareRunner,
     onTaskEvent: options.onTaskEvent,
+    ...(sink ? { runScope: (work) => runInServedOutputScope(sink, work) } : {}),
   });
 
   const principals = new WeakMap<Request, A2APrincipal>();

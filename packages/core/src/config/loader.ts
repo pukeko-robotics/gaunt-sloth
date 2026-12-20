@@ -332,6 +332,8 @@ interface ConfigLoadContext {
   readonly pure: boolean;
   readonly ownLayer?: { value: Record<string, unknown> | undefined };
   readonly modelApplied?: { value: boolean };
+  /** Where the profile announcement goes instead of the console; see {@link InitConfigOptions}. */
+  readonly announceProfile?: (line: string) => void;
 }
 
 /** The session load's context: every process-global effect applied, no own-layer capture. */
@@ -1267,15 +1269,31 @@ export const CONFLICTING_CONFIG_SOURCES_MESSAGE =
   '--global and --config select conflicting configuration sources ' +
   '(the global config in ~/.gsloth versus the named file). Pass only one.';
 
+/** Options for {@link initConfig}. */
+export interface InitConfigOptions {
+  /**
+   * GS2-123 — where "Activating profile: …" goes instead of the console, for an identity profile
+   * loaded by a runner that shares its process with an interactive session it does not belong to
+   * (the agent `/a2a expose` serves). Printed, the line would land on that session's screen.
+   */
+  announceProfile?: (line: string) => void;
+}
+
 /**
  * Initialize configuration by loading from available config files
  * @returns The loaded GthConfig
  */
 export async function initConfig(
-  commandLineConfigOverrides: CommandLineConfigOverrides
+  commandLineConfigOverrides: CommandLineConfigOverrides,
+  options?: InitConfigOptions
 ): Promise<GthConfig> {
   sessionSubagentOverrides = pickSubagentOverrides(commandLineConfigOverrides);
-  return loadConfig(commandLineConfigOverrides, SESSION_CONFIG_LOAD);
+  return loadConfig(
+    commandLineConfigOverrides,
+    options?.announceProfile
+      ? { ...SESSION_CONFIG_LOAD, announceProfile: options.announceProfile }
+      : SESSION_CONFIG_LOAD
+  );
 }
 
 /** The overrides a subagent inherits from the session; see {@link getSessionSubagentOverrides}. */
@@ -2480,8 +2498,15 @@ async function mergeConfig(
   context: ConfigLoadContext = SESSION_CONFIG_LOAD
 ): Promise<GthConfig> {
   const mergedConfig = resolveConfig(partialConfig, commandLineConfigOverrides, {
-    announceProfile: !context.pure,
+    announceProfile: !context.pure && context.announceProfile === undefined,
   });
+  if (
+    !context.pure &&
+    context.announceProfile !== undefined &&
+    commandLineConfigOverrides.identityProfile !== undefined
+  ) {
+    context.announceProfile(`Activating profile: ${commandLineConfigOverrides.identityProfile}`);
+  }
   if (context.pure) {
     return mergedConfig;
   }

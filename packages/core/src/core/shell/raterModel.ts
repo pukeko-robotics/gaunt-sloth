@@ -25,6 +25,15 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { initConfig } from '#src/config/loader.js';
 import { peekProjectDir, setProjectDir } from '#src/utils/systemUtils.js';
 
+/** Options for {@link resolveRaterModel}. */
+export interface ResolveRaterModelOptions {
+  /**
+   * GS2-123 — where the "Activating profile" line goes, instead of the console. For a runner that
+   * shares its process with a session it does not belong to; see `GthAgentRunnerInitOptions`.
+   */
+  announce?: (line: string) => void;
+}
+
 /**
  * Load the identity profile named by `configKey` and return ITS model.
  *
@@ -53,14 +62,17 @@ import { peekProjectDir, setProjectDir } from '#src/utils/systemUtils.js';
  */
 export async function resolveRaterModel(
   profile: string,
-  configKey: string
+  configKey: string,
+  options?: ResolveRaterModelOptions
 ): Promise<BaseChatModel> {
   // Snapshot BEFORE initConfig's discovery mutates it (see the note above). `peekProjectDir`
   // rather than `getProjectDir` so an UNSET dir is restored as unset, not pinned to today's cwd.
   const projectDirBefore = peekProjectDir();
   let raterConfig;
   try {
-    raterConfig = await initConfig({ identityProfile: profile });
+    raterConfig = options?.announce
+      ? await initConfig({ identityProfile: profile }, { announceProfile: options.announce })
+      : await initConfig({ identityProfile: profile });
   } catch (error) {
     throw new Error(
       `Could not load the identity profile "${profile}" named by ${configKey}: ` +

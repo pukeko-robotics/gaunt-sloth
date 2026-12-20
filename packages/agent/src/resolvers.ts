@@ -35,7 +35,7 @@ import { createAuthProviderAndAuthenticate } from '#src/mcp/OAuthClientProviderI
 import { installMcpTlsTrust } from '#src/mcp/tlsTrust.js';
 import { captureFetchErrors, type FetchErrorCapture } from '#src/mcp/fetchErrorCapture.js';
 import { MultiServerMCPClient, type StreamableHTTPConnection } from '@langchain/mcp-adapters';
-import type { StatusLevel, StatusUpdateCallback } from '@gaunt-sloth/core/core/types.js';
+import { StatusLevel, type StatusUpdateCallback } from '@gaunt-sloth/core/core/types.js';
 import { MCP_TOOL_NAME_PREFIX } from '@gaunt-sloth/core/constants.js';
 import { getSessionSubagentOverrides } from '@gaunt-sloth/core/config/loader.js';
 import {
@@ -56,6 +56,24 @@ export interface CreateResolversOptions {
   resolveMarkdownAgent?: PlanSubagentOfferOptions['resolveMarkdownAgent'];
   /** Where a subagent's status lines go. Defaults to dropping them. */
   subagentStatusSink?: StatusUpdateCallback;
+  /**
+   * GS2-123 — where the resolvers' own lines go: MCP progress, an OAuth start, and the warnings
+   * for an MCP server that failed to connect or a configuration the client rejected. Defaults to
+   * the console.
+   *
+   * The agent `/a2a expose` serves is built in the same process as an interactive session, and it
+   * resolves its tools at expose time and again for each new caller, at any point in the session.
+   * Printed, those lines would land over the TUI frame or in the middle of the person's own turn,
+   * describing an agent they are not talking to. That server passes its status sink here, so they
+   * go where the rest of the served agent's status goes.
+   */
+  statusSink?: StatusUpdateCallback;
+}
+
+/** The resolvers' two kinds of line; see {@link CreateResolversOptions.statusSink}. */
+interface ResolverConsole {
+  info(message: string): void;
+  warn(message: string): void;
 }
 
 /**
@@ -65,6 +83,13 @@ export interface CreateResolversOptions {
  * instance, avoiding shared module-level state and race conditions.
  */
 export function createResolvers(options: CreateResolversOptions = {}): AgentResolvers {
+  const sink = options.statusSink;
+  const say: ResolverConsole = sink
+    ? {
+        info: (message) => sink(StatusLevel.INFO, message),
+        warn: (message) => sink(StatusLevel.WARNING, message),
+      }
+    : { info: (message) => displayInfo(message), warn: (message) => displayWarning(message) };
   let mcpClientInstance: MultiServerMCPClient | null = null;
   // GS2-25 — the subagent tool of the most recent resolution, and the offer it was built from.
   let subagentSession: GthSubagentToolSession | undefined;
@@ -116,7 +141,7 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
     // 2. Get MCP tools
     const fetchErrors = captureFetchErrors();
     try {
-      mcpClientInstance = await getMcpClient(config, recordMcpFailure, fetchErrors);
+      mcpClientInstance = await getMcpClient(config, recordMcpFailure, fetchErrors, say);
       if (mcpClientInstance) {
         // EXT-211: one discovery that keeps the adapter's per-server grouping. The grouping is the
         // only moment a tool's server is known exactly, so the bindings are recorded from it below;
@@ -130,8 +155,8 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
           rawMcpTools.push(...serverTools);
         }
         // Use a simple status callback for prepareMcpTools
-        const statusCallback: StatusUpdateCallback = (level: StatusLevel, message: string) => {
-          displayInfo(message);
+        const statusCallback: StatusUpdateCallback = (_level: StatusLevel, message: string) => {
+          say.info(message);
         };
         const mcpTools = prepareMcpTools(statusCallback, config, rawMcpTools) ?? [];
         debugLog(`MCP tools loaded: ${mcpTools.length}`);
@@ -148,7 +173,7 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
       // so one stale key drops every MCP tool (accepted, and documented for users). Surface it
       // neutrally so MCP tool loading can never fail silently, while the session degrades
       // gracefully (built-in and A2A tools below still load).
-      displayWarning(
+      say.warn(
         `MCP integration tools could not be fully loaded; continuing without them. ` +
           `Underlying error: ${error}`
       );
@@ -220,7 +245,7 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
       const kept = tools.filter((tool) => !dropped.has(tool.name));
       tools.length = 0;
       tools.push(...kept);
-      displayWarning(
+      say.warn(
         `MCP integration tools could not be fully loaded; continuing without them. ` +
           `Underlying error: ${error}`
       );
@@ -335,7 +360,8 @@ export function createResolvers(options: CreateResolversOptions = {}): AgentReso
 async function getMcpClient(
   config: GthConfig,
   recordFailure: (server: string, error: unknown) => void,
-  fetchErrors: FetchErrorCapture
+  fetchErrors: FetchErrorCapture,
+  say: ResolverConsole
 ): Promise<MultiServerMCPClient | null> {
   debugLog('Setting up MCP client...');
 
@@ -354,7 +380,7 @@ async function getMcpClient(
     const server = rawMcpServers[serverName] as StreamableHTTPConnection;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (server.url && server && (server.authProvider as any) === 'OAuth') {
-      displayInfo(`Starting OAuth for ${server.url}`);
+      say.info(`Starting OAuth for ${server.url}`);
       try {
         const authProvider = await createAuthProviderAndAuthenticate(server);
         mcpServers[serverName] = {
@@ -366,7 +392,7 @@ async function getMcpClient(
         // can't reach the connect-time onConnectionError callback below. Surface it here (named +
         // actionable) and skip only THIS server so the others still load — never a silent drop.
         recordFailure(serverName, error);
-        displayWarning(formatMcpConnectFailureMessage(serverName, error, { oauth: true }));
+        say.warn(formatMcpConnectFailureMessage(serverName, error, { oauth: true }));
       }
     } else {
       mcpServers[serverName] = server;
@@ -394,7 +420,7 @@ async function getMcpClient(
         // The adapter's error carries the original as its cause; the capture is the fallback for
         // an error that arrives without one.
         const cause = fetchErrors.errorFor(rawMcpServers[serverName]?.url);
-        displayWarning(formatMcpConnectFailureMessage(serverName, error, { oauth, cause }));
+        say.warn(formatMcpConnectFailureMessage(serverName, error, { oauth, cause }));
       },
     });
   } else {

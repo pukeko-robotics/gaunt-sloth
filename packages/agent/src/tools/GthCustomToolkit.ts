@@ -51,6 +51,24 @@ function createCustomTool<T extends z.ZodSchema>(
   return toolInstance;
 }
 
+/**
+ * What a custom tool does when its arguments fail validation.
+ *
+ * - `prompt`: ask the person at the console whether to run the unvalidated command once.
+ * - `refuse`: fail the call with a tool error that names the tool and the validation failure. The
+ *   console is not touched: nothing is printed and stdin is not read.
+ */
+export type CustomToolValidationFailure = 'prompt' | 'refuse';
+
+/** Options for {@link GthCustomToolkit}. */
+export interface GthCustomToolkitOptions {
+  /**
+   * What a call whose arguments fail validation does. Defaults to `prompt`. The caller decides it
+   * from the command the tools are built for; see `getCustomTools` in `builtInToolsConfig.ts`.
+   */
+  onValidationFailure?: CustomToolValidationFailure;
+}
+
 export default class GthCustomToolkit extends BaseToolkit {
   tools: StructuredToolInterface[];
   private customTools: CustomToolsConfig;
@@ -59,14 +77,17 @@ export default class GthCustomToolkit extends BaseToolkit {
    * cannot disagree. Omitted → nothing scrubbed (the default).
    */
   private readonly commandEnv: CommandEnvPolicy;
+  private readonly onValidationFailure: CustomToolValidationFailure;
 
   constructor(
     customTools: CustomToolsConfig = {},
-    commandEnv: CommandEnvPolicy = DEFAULT_COMMAND_ENV_POLICY
+    commandEnv: CommandEnvPolicy = DEFAULT_COMMAND_ENV_POLICY,
+    options: GthCustomToolkitOptions = {}
   ) {
     super();
     this.customTools = customTools;
     this.commandEnv = commandEnv;
+    this.onValidationFailure = options.onValidationFailure ?? 'prompt';
     this.tools = this.createTools();
   }
 
@@ -460,6 +481,29 @@ export default class GthCustomToolkit extends BaseToolkit {
       // TUI-C17: the invoking framework's tool call id, threaded into the live-output channel
       // so streamed chunks are attributed to this exact call.
       const toolCallId = runnableConfig?.toolCall?.id;
+
+      if (this.onValidationFailure === 'refuse') {
+        // No one is at this runner's keyboard, so a validation failure is refused here rather than
+        // offered as a one-time override. The prompt below writes to the process's stdout and reads
+        // the process's stdin. On a server (`gth api a2a`, `gth api ag-ui`) that waits on a console
+        // nobody is watching. Served from inside an interactive session (`/a2a expose`), the
+        // console belongs to the person in that session: the prompt lands over their screen, their
+        // next keystrokes answer it without their having seen it, and a `y` runs the command
+        // exactly as the remote caller wrote it, unvalidated. Only validation is caught here, so a
+        // spawn failure still surfaces as itself.
+        let command: string;
+        try {
+          command = this.buildCustomCommand(config.command, stringArgs, config.parameters);
+        } catch (validationError) {
+          const errorMessage =
+            validationError instanceof Error ? validationError.message : String(validationError);
+          throw new Error(
+            `Execution of '${name}' was refused: its arguments failed validation, and this agent ` +
+              `has no one at the keyboard to allow it once. Validation error: ${errorMessage}`
+          );
+        }
+        return await this.executeCommand(command, name, config.timeout, toolCallId);
+      }
 
       try {
         const command = this.buildCustomCommand(config.command, stringArgs, config.parameters);

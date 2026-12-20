@@ -512,6 +512,11 @@
       "arity": 0
     },
     {
+      "name": "InitConfigOptions",
+      "file": "config/loader.d.ts",
+      "arity": 0
+    },
+    {
       "name": "LLMConfig",
       "file": "config/types.d.ts",
       "arity": 0

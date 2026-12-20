@@ -645,6 +645,12 @@ All custom tool parameters are automatically validated to prevent:
 - **Absolute paths**: Only relative paths allowed
 - **Null bytes**: Blocks `\0` characters
 
+When a call fails validation in an interactive or scripted command, you are asked whether to run
+it once anyway. Under the `api` command (`gth api a2a`, `gth api ag-ui`, and an agent exposed with
+`/a2a expose`) no one is at the keyboard to ask, so the call is refused with an error naming the
+tool and the check it failed. To let a value through on purpose, add the check to that parameter's
+`allow` list (below).
+
 Example of a secure custom tool that accepts a file path:
 
 ```json

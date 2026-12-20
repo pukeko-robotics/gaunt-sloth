@@ -474,7 +474,10 @@ tasks it cancelled.
 
 What gets served is a second agent built from the exposed session's configuration, the same agent
 [`gth api a2a`](../COMMANDS.md#api-a2a) would serve from it: it runs under the `api` command, so the
-`commands.api` settings apply, it has no shell tool, and it starts its own MCP servers. Each caller's
+`commands.api` settings apply, it has no shell tool, and it starts its own MCP servers. It does have
+your [custom tools](custom-tools.md), unless `commands.api.customTools` says otherwise, so a caller
+can still have it run those commands. A custom tool call whose arguments fail validation is refused
+there, never offered to you as a one-time override. Each caller's
 messages go into a conversation of their own; your conversation in the session is not shared with
 them. The address is always `127.0.0.1`, whatever `commands.api.host` says; to serve on a network,
 use `gth api a2a`. Authentication and the approval mode come from `commands.api.a2a`, as for

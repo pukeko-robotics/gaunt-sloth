@@ -35,6 +35,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { AgentStreamEvent } from '#src/core/types.js';
+import { currentServedOutputScope } from '#src/core/servedOutputScope.js';
 
 /** The `subagent_event` variant of {@link AgentStreamEvent}. */
 export type SubagentStreamEvent = Extract<AgentStreamEvent, { type: 'subagent_event' }>;
@@ -80,7 +81,14 @@ export function subscribeSubagentEvents(listener: SubagentEventListener): () => 
   };
 }
 
-/** Emit one child event for the parent call `parentId`. Dropped when nothing subscribes. */
+/**
+ * Emit one child event for the parent call `parentId`. Dropped when nothing subscribes.
+ *
+ * GS2-123 — also dropped inside a served-output scope (see `servedOutputScope.ts`): the listener
+ * is the person's own TUI turn, and a subagent of an agent served from this process is not theirs.
+ * The served agent has no tree to show the event in, so there is nowhere else it belongs.
+ */
 export function emitSubagentEvent(parentId: string, event: AgentStreamEvent): void {
+  if (currentServedOutputScope()) return;
   activeListener?.({ type: 'subagent_event', parentId, event });
 }

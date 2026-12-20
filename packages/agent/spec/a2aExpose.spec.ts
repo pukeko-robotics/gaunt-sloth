@@ -191,6 +191,48 @@ describe('A2AExposeSession — status, stop and shutdown', () => {
     expect((await exposing).title).toBe('Could not expose over A2A');
     expect((await session.expose(0)).title).toBe('Could not expose over A2A');
   });
+
+  it('stop while an expose is starting is refused, and leaves the starting server alone', async () => {
+    let release!: () => void;
+    const { start: inner, started } = fakeStart();
+    const start = vi.fn(async (...args: Parameters<typeof inner>) => {
+      await new Promise<void>((done) => (release = done));
+      return inner(...args);
+    });
+    const session = new A2AExposeSession({ config, start });
+    const exposing = session.expose(0);
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    expect((await session.apply({ stop: true })).title).toBe('An A2A expose is still starting');
+    release();
+    expect((await exposing).title).toMatch(/^Exposed over A2A/);
+    expect(started[0].handle.stop).not.toHaveBeenCalled();
+    expect(session.state()?.url).toBe('http://127.0.0.1:45678');
+  });
+
+  it('shutdown waits for a stop already in progress before it resolves', async () => {
+    let finishStop!: () => void;
+    const { start, started } = fakeStart();
+    const session = new A2AExposeSession({ config, start });
+    await session.expose(0);
+    started[0].handle.stop.mockImplementation(
+      () =>
+        new Promise((done) => {
+          finishStop = () => done({ cancelled: 0 });
+        })
+    );
+    const stopping = session.stop();
+    await vi.waitFor(() => expect(started[0].handle.stop).toHaveBeenCalled());
+    let shutDown = false;
+    const shutting = session.shutdown().then(() => (shutDown = true));
+    // Give the shutdown every chance to return early while the stop is still running.
+    await new Promise((done) => setTimeout(done, 10));
+    expect(shutDown).toBe(false);
+    finishStop();
+    await shutting;
+    expect((await stopping).title).toBe('Stopped serving A2A at http://127.0.0.1:45678');
+    // The one stop the session started; shutdown found no second server to stop.
+    expect(started[0].handle.stop).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('A2AExposeSession — task events', () => {

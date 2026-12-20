@@ -131,4 +131,16 @@ describe('resolveRaterModel (CFG-26)', () => {
       expect(systemUtilsMock.setProjectDir).toHaveBeenLastCalledWith(undefined);
     });
   });
+
+  // GS2-123 — a runner that shares its process takes the "Activating profile" line itself.
+  it('hands an announce callback to initConfig as its announceProfile option', async () => {
+    initConfigMock.mockResolvedValue({ llm: usableModel() });
+    const announce = vi.fn();
+    const resolveRaterModel = await load();
+    await resolveRaterModel('safety-rater', 'approvals.rater', { announce });
+    expect(initConfigMock).toHaveBeenCalledWith(
+      { identityProfile: 'safety-rater' },
+      { announceProfile: announce }
+    );
+  });
 });

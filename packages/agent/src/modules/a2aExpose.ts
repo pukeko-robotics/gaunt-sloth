@@ -102,6 +102,7 @@ export class A2AExposeSession {
   private readonly start: typeof startA2AServerHandle | undefined;
   private handle: A2AServerHandle | undefined;
   private starting: Promise<void> | undefined;
+  private stopping: Promise<unknown> | undefined;
   private closed = false;
   private readonly listeners = new Set<(event: ServedTaskEvent) => void>();
 
@@ -189,17 +190,26 @@ export class A2AExposeSession {
     const handle = this.handle;
     if (!handle) return a2aNotExposedStopNotice();
     this.handle = undefined;
-    const { cancelled } = await handle.stop();
-    return a2aStoppedNotice(handle.url, cancelled);
+    const stopping = handle.stop();
+    this.stopping = stopping;
+    try {
+      const { cancelled } = await stopping;
+      return a2aStoppedNotice(handle.url, cancelled);
+    } finally {
+      if (this.stopping === stopping) this.stopping = undefined;
+    }
   }
 
   /**
    * Stop whatever is served, for the session's exit. Waits for an expose still starting, so a
-   * server that finishes binding during the exit is stopped too. Idempotent; never throws.
+   * server that finishes binding during the exit is stopped too, and for an `/a2a stop` still in
+   * progress, so the served runners are released before the session's own runner is cleaned up
+   * and the process exits. Idempotent; never throws.
    */
   async shutdown(): Promise<void> {
     this.closed = true;
     await this.starting?.catch(() => undefined);
+    await this.stopping?.catch(() => undefined);
     const handle = this.handle;
     this.handle = undefined;
     if (!handle) return;

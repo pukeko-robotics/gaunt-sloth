@@ -407,6 +407,24 @@ export interface GthAgentRunnerInitOptions {
    * Only `true` is expressible; it can widen the gate, never narrow it.
    */
   answersApprovals?: true;
+
+  /**
+   * GS2-123 — this runner shares its process with a session it does not belong to: the agent
+   * `/a2a expose` serves from inside an interactive session. Only `true` is expressible.
+   *
+   * When set, `init` leaves alone the process-wide state that belongs to that session:
+   *
+   * - the tool-display config and command, which the session's own tool previews read their depth
+   *   and redaction from (`setToolDisplayConfig`);
+   * - the crash-report context, which describes the session's config (`updateCrashContext`);
+   * - the console: a rater or alignment-checker profile is loaded without its "Activating profile"
+   *   line on the console, and the line goes to this runner's status callback instead.
+   *
+   * The served agent is built at expose time and again for each new caller, at any point in the
+   * session, so any of those writes would change what the person sees in a session that is still
+   * theirs.
+   */
+  sharesProcess?: true;
 }
 
 /**
@@ -1251,14 +1269,21 @@ export class GthAgentRunner {
     // GS2-48 — register the effective config with the crash handler so an uncaughtException /
     // unhandledRejection mid-run captures it in the (redacted) snapshot. Pure data hand-off; no
     // behaviour change.
-    updateCrashContext({ config: configIn, modelDisplayName: configIn.modelDisplayName });
+    // GS2-123 — not for a runner that shares its process (see `sharesProcess`): both registrations
+    // are process-wide and belong to the session that owns the process.
+    const sharesProcess = options?.sharesProcess === true;
+    if (!sharesProcess) {
+      updateCrashContext({ config: configIn, modelDisplayName: configIn.modelDisplayName });
+    }
 
     // TUI-C32 residual a — register the live config with the shared tool-display redactor so its
     // secret-literal collection walks INLINE config secrets (a pasted `apiKey`/`token` value), not
     // only env-derived ones. Both surfaces (plain observer + Ink TUI) render through this module.
     // TUI-C105 — the command rides along so the per-tool preview depth resolves through
     // `commands.<command>.builtInTools` like every other registry knob, rather than the root only.
-    setToolDisplayConfig(configIn, command);
+    if (!sharesProcess) {
+      setToolDisplayConfig(configIn, command);
+    }
 
     // CFG-27 — seed the session posture from config, so a config that pre-selects `bypass` starts
     // there while the shell tool stays gated (see `resolveShellApprovalGate`) and therefore
@@ -1302,9 +1327,18 @@ export class GthAgentRunner {
     // naming a rater profile at an unrated rung is a config the user can hold (they may switch to
     // `assisted` mid-session with `/approvals`), and a broken profile should still fail loudly at
     // startup rather than at the moment they switch.
+    // GS2-123 — a runner that shares its process announces a gate profile through its own status
+    // callback, not on the console (see `sharesProcess`).
+    const announce = sharesProcess
+      ? { announce: (line: string) => this.statusUpdate(StatusLevel.INFO, line) }
+      : undefined;
+    const loadGateModel = (profile: string, configKey: string) =>
+      announce
+        ? resolveRaterModel(profile, configKey, announce)
+        : resolveRaterModel(profile, configKey);
     const raterProfile = this.sessionApprovals.rater;
     this.raterModel = raterProfile
-      ? await resolveRaterModel(raterProfile, 'approvals.rater')
+      ? await loadGateModel(raterProfile, 'approvals.rater')
       : undefined;
 
     // [[EXT-127]] — and the same for the alignment checker, which is a second model with a second
@@ -1314,7 +1348,7 @@ export class GthAgentRunner {
     // names differ, which is the configuration the key exists for.
     const checkerProfile = this.sessionApprovals.alignmentChecker;
     this.alignmentCheckerModel = checkerProfile
-      ? await resolveRaterModel(checkerProfile, 'approvals.alignmentChecker')
+      ? await loadGateModel(checkerProfile, 'approvals.alignmentChecker')
       : undefined;
 
     // Initialize debug logging

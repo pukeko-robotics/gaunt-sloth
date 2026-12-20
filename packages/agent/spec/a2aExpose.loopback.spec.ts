@@ -26,6 +26,19 @@ import { peekProjectDir, setProjectDir } from '@gaunt-sloth/core/utils/systemUti
 import type { ServedTaskEvent } from '#src/modules/a2a/servedExecutor.js';
 import type { A2AExposeSession as Session } from '#src/modules/a2aExpose.js';
 
+// GS2-124 — the production resolvers with markdown agent discovery seamed out, so this spec never
+// reads the agent files of the HOME it runs under (the unit suite's setup fails it if it does).
+// Both sides take it: the exposed side's server builds its runners through this module too.
+vi.mock('#src/resolvers.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#src/resolvers.js')>();
+  const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
+  return {
+    ...actual,
+    createResolvers: (options?: Parameters<typeof actual.createResolvers>[0]) =>
+      actual.createResolvers({ discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS, ...options }),
+  };
+});
+
 vi.mock('@gaunt-sloth/core/utils/consoleUtils.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@gaunt-sloth/core/utils/consoleUtils.js')>()),
   display: vi.fn(),

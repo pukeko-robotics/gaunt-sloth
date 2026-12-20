@@ -158,6 +158,13 @@ export interface GthServedExecutorOptions {
    * is logged and ignored: a display must never change how a task ends.
    */
   onTaskEvent?: (event: ServedTaskEvent) => void;
+  /**
+   * GS2-123 — runs each task's run, from its start to its end, inside a scope of the server's
+   * choosing. `/a2a expose` passes a served-output scope, so the run's tool output reaches its
+   * status sink and not the interactive session it shares the process with. Defaults to running
+   * the work as it is.
+   */
+  runScope?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Build and initialise one principal's runner. Called once per lane. */
   createRunner: () => Promise<ServedRunner>;
   /** The saver every runner was built with, for deleting conversations. */
@@ -235,6 +242,7 @@ export class GthServedExecutor implements AgentExecutor {
   private readonly maxPrincipals: number;
   private spareRunner: ServedRunner | undefined;
   private readonly onTaskEvent: ((event: ServedTaskEvent) => void) | undefined;
+  private readonly runScope: <T>(work: () => Promise<T>) => Promise<T>;
   /** Lanes in least-recently-used order. */
   private readonly lanes = new Map<string, Lane>();
   private readonly runs = new Map<string, ServedRun>();
@@ -247,6 +255,7 @@ export class GthServedExecutor implements AgentExecutor {
     this.maxPrincipals = options.maxPrincipals ?? DEFAULT_MAX_PRINCIPALS;
     this.spareRunner = options.spareRunner;
     this.onTaskEvent = options.onTaskEvent;
+    this.runScope = options.runScope ?? ((work) => work());
   }
 
   /** Tasks accepted and not yet ended: queued, running or parked. */
@@ -297,7 +306,7 @@ export class GthServedExecutor implements AgentExecutor {
     lane.active++;
     const text = readText(ctx.userMessage);
     this.report({ kind: 'started', taskId, principal, text });
-    lane.queue = lane.queue.then(() => this.drive(run, text));
+    lane.queue = lane.queue.then(() => this.runScope(() => this.drive(run, text)));
     await run.settled.promise;
   };
 
@@ -335,15 +344,29 @@ export class GthServedExecutor implements AgentExecutor {
     await run.ended.promise;
   };
 
-  /** Close every lane's runner. For the server's shutdown. */
+  /**
+   * Cancel every run, wait for each to let go, then close every lane's runner. For the server's
+   * shutdown.
+   *
+   * GS2-123 — it waits for the runs, not only for the runners, so that when it resolves every
+   * cancelled run has reported `cancelled` and left `tasksInFlight`. `/a2a stop` prints its
+   * "Stopped serving" notice when the stop resolves, and the transcript's `cancelled` lines must
+   * come before it, not after.
+   */
   async close(): Promise<void> {
-    for (const run of this.runs.values()) {
+    const ending: Promise<void>[] = [];
+    for (const run of [...this.runs.values()]) {
       run.cancelled = true;
       run.controller.abort();
       const parked = run.parked;
       run.parked = undefined;
       parked?.({ type: 'teardown' });
+      // Still queued behind another run: nothing has started that could let go, so release it
+      // now, as `cancelTask` does. `drive` skips it when its turn comes.
+      if (!run.started) this.release(run);
+      ending.push(run.ended.promise);
     }
+    await Promise.all(ending);
     const runners = [...this.lanes.values()].map((lane) => lane.runner);
     this.lanes.clear();
     if (this.spareRunner) runners.push(Promise.resolve(this.spareRunner));

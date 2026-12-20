@@ -109,6 +109,21 @@ describe('GS2-123 — /a2a in the App', () => {
     }
   });
 
+  it('an applyA2A that rejects is answered with the failure notice, naming the reason', async () => {
+    const { agent, applyA2A } = setup();
+    applyA2A.mockRejectedValueOnce(new Error('the port is taken'));
+    const { stdin, lastFrame, unmount } = render(<App {...baseProps} agent={agent} />);
+    try {
+      await vi.waitFor(() => expect(lastFrame()).toContain('>'));
+      await submit(stdin, lastFrame, '/a2a expose 4100');
+      await vi.waitFor(() => expect(lastFrame()).toContain('Could not expose over A2A'));
+      expect(lastFrame()).toContain('the port is taken');
+      expect(applyA2A).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+    }
+  });
+
   it('a session with no expose behind it says A2A is unavailable', async () => {
     const agent: TuiAgent = {
       async *runTurn() {

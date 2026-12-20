@@ -152,3 +152,40 @@ describe('GS2-125 — a cancelled run is never parked', () => {
     expect(cancelBus.states).toEqual([TaskState.TASK_STATE_CANCELED]);
   }, 5_000);
 });
+
+describe('GS2-123 — one terminal task event per task', () => {
+  it('a cancel that lands after completion was reported adds no second terminal event', async () => {
+    const { GthServedExecutor } = await import('#src/modules/a2a/servedExecutor.js');
+    // The run has completed and reported it, and is still letting go of its thread when the
+    // cancel arrives: `release` then sees `cancelled` set and would report it too.
+    let releaseCleanup!: () => void;
+    const cleanupHeld = new Promise<void>((resolve) => (releaseCleanup = resolve));
+    const pendingAsked = vi.fn();
+    const runner = {
+      ...fakeRunner(),
+      getAgent: () => ({
+        getConversationMessages: async () => [new AIMessage('ok')],
+        getPendingToolInterrupts: async () => {
+          pendingAsked();
+          await cleanupHeld;
+          return [];
+        },
+      }),
+    };
+    const events: { kind: string }[] = [];
+    const executor = new GthServedExecutor({
+      createRunner: async () => runner,
+      checkpointer: { deleteThread: vi.fn(async () => undefined) } as never,
+      onTaskEvent: (event) => events.push(event),
+    });
+    const ctx = ctxFor('alice', 'x') as unknown as { taskId: string };
+    const running = executor.execute(ctx as never, bus());
+    await vi.waitFor(() => expect(pendingAsked).toHaveBeenCalled());
+    expect(events.map((e) => e.kind)).toEqual(['started', 'completed']);
+
+    const cancelling = executor.cancelTask(ctx.taskId, bus());
+    releaseCleanup();
+    await Promise.all([running, cancelling]);
+    expect(events.map((e) => e.kind)).toEqual(['started', 'completed']);
+  });
+});

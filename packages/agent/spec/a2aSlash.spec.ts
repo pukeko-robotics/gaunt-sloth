@@ -123,6 +123,18 @@ describe('/a2a — the line per served task', () => {
     expect(line.text).not.toContain('\x1b');
   });
 
+  // The principal can come from a verify hook, so it is caller-shaped text too.
+  it('a principal cannot move the cursor or break the line, and is clipped to 40 columns', () => {
+    const principal = `eve\n\x1b[2J${'x'.repeat(100)}`;
+    const line = a2aTaskEventLine({ kind: 'completed', ...base, principal });
+    expect(line.text).not.toContain('\n');
+    expect(line.text).not.toContain('\x1b');
+    const who = line.text.slice('A2A task 01234567 from '.length, -' completed'.length);
+    expect(who.length).toBe(40);
+    expect(who.endsWith('…')).toBe(true);
+    expect(who.startsWith('eve')).toBe(true);
+  });
+
   it.each([
     [{ kind: 'parked', calls: ['write_file'] }, 'is waiting for the caller to approve write_file'],
     [{ kind: 'completed' }, 'completed'],
