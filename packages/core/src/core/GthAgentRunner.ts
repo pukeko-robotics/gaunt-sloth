@@ -1366,7 +1366,8 @@ export class GthAgentRunner {
   }
 
   /**
-   * GS2-25 — one warning for each declared `subagents` entry this run cannot offer, naming why.
+   * GS2-25 — one warning for each declared `subagents` entry, and (GS2-124) each markdown agent
+   * file, that this run cannot offer, naming why.
    * Silent when every entry is offered.
    *
    * A declared subagent that is silently missing is the failure this exists to prevent: the parent
@@ -1381,16 +1382,25 @@ export class GthAgentRunner {
    */
   private warnIfSubagentsCannotBeHonored(config: GthConfig, command: GthCommand | undefined): void {
     const specs = config.subagents ?? [];
-    if (specs.length === 0) return;
-    const scope = command ? `the ${command} command` : 'this run';
     const offer = this.resolvers?.getSubagentOffer?.();
+    // GS2-124 — markdown agent files are declarations too, and only the offer knows about them,
+    // so an offer with nothing in `subagents` still has its refusals reported.
+    if (specs.length === 0 && !offer) return;
+    const scope = command ? `the ${command} command` : 'this run';
     const bound = this.agent?.getRegisteredToolNames?.() ?? [];
+    // With no offer the resolvers do not plan subagents at all. Only the config entries can be
+    // named then: finding the markdown agents would take a second directory scan here, outside
+    // the one decision the offer exists to be.
     const refused: RefusedSubagent[] = offer
       ? [
           ...offer.refused,
           ...(bound.includes(SUBAGENT_TOOL_NAME)
             ? []
-            : offer.offered.map(({ spec }) => ({ spec, reason: 'not-bound' as const }))),
+            : offer.offered.map(({ spec, markdown }) => ({
+                spec,
+                reason: 'not-bound' as const,
+                ...(markdown ? { source: markdown.source } : {}),
+              }))),
         ]
       : specs.map((spec) => ({ spec, reason: 'not-bound' as const }));
     for (const entry of refused) {

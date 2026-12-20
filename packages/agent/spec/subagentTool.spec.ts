@@ -9,7 +9,7 @@
  * symlink, and the filesystem toolkit refuses a project dir that is not a real path.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -174,11 +174,14 @@ async function resolversFor(options: {
   ownLayer?: Record<string, unknown>;
 }) {
   const { createResolvers } = await import('#src/resolvers.js');
+  const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
   return createResolvers({
     resolveSubagentProfile: async () => ({
       config: baseConfig({ llm: options.child, ...options.childConfig }),
       ownLayer: { layer: 'profile-own', ...options.ownLayer },
     }),
+    // Never the developer's real `~/.gsloth/agents`.
+    discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS,
   });
 }
 
@@ -801,7 +804,9 @@ describe('gth_subagent — when it is offered, and what it says', () => {
       defaultOutputModes: ['text/plain'],
       skills: [{ id: 's', name: 'OWN-SKILL', description: 'skill text', tags: ['t'] }],
     };
+    const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
     const resolvers = createResolvers({
+      discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS,
       resolveSubagentProfile: async (profile) => ({
         config: baseConfig({ llm: new ScriptedModel(() => new AIMessage('ok')) }),
         ownLayer:
@@ -835,7 +840,9 @@ describe('gth_subagent — when it is offered, and what it says', () => {
     const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
     const { createResolvers } = await import('#src/resolvers.js');
     const status = vi.fn();
+    const { NO_MARKDOWN_AGENTS } = await import('@gaunt-sloth/core/config/markdownAgents.js');
     const resolvers = createResolvers({
+      discoverMarkdownAgents: () => NO_MARKDOWN_AGENTS,
       resolveSubagentProfile: async (profile) => ({
         config: baseConfig({
           llm: new ScriptedModel(() => new AIMessage('ok')),
@@ -1087,4 +1094,113 @@ describe('gth_subagent — the subagent event channel', () => {
       { name: 'object', args: { path: 'a.txt' } },
     ]);
   });
+});
+
+describe('GS2-124 — markdown agents through the production resolvers and runner', () => {
+  let homeDir: string;
+
+  beforeEach(() => {
+    homeDir = realpathSync(mkdtempSync(join(tmpdir(), 'gs2-124-home-')));
+  });
+
+  afterEach(() => {
+    rmSync(homeDir, { recursive: true, force: true });
+  });
+
+  const writeAgent = (fileName: string, text: string) => {
+    const dir = join(workDir, '.gsloth', 'agents');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, fileName), text);
+  };
+
+  const agentFile = (description: string, body: string, extra = '') =>
+    `---\ndescription: ${description}\n${extra}---\n${body}\n`;
+
+  /** The text of a model call's system message. */
+  const systemTextOf = (messages: BaseMessage[] | undefined): string => {
+    const first = messages?.[0];
+    if (!first || first.getType() !== 'system') return '';
+    const content = first.content;
+    if (typeof content === 'string') return content;
+    return content.map((block) => ('text' in block ? String(block.text) : '')).join('\n');
+  };
+
+  async function markdownSession(options: { parentStep: Step; childStep: Step }) {
+    const { GthAgentRunner } = await import('@gaunt-sloth/core/core/GthAgentRunner.js');
+    const { createResolvers } = await import('#src/resolvers.js');
+    const { discoverMarkdownAgents } = await import('@gaunt-sloth/core/config/markdownAgents.js');
+    const parent = new ScriptedModel(options.parentStep);
+    const child = new ScriptedModel(options.childStep);
+    const resolvers = createResolvers({
+      discoverMarkdownAgents: () =>
+        discoverMarkdownAgents({
+          projectDir: workDir,
+          globalGslothDir: join(homeDir, '.gsloth'),
+        }),
+      resolveMarkdownAgent: async () => ({
+        config: baseConfig({ llm: child, filesystem: 'none' }),
+        ownLayer: { layer: 'profile-own' },
+        modelApplied: false,
+      }),
+    });
+    const status = vi.fn();
+    const runner = new GthAgentRunner(status, resolvers);
+    // No `subagents` entry: the agent files alone switch the tool on (provisional Q1 default).
+    await runner.init(
+      'code',
+      baseConfig({ llm: parent, approvals: 'manual', filesystem: 'none' }),
+      new MemorySaver(),
+      { threadId: `thread-${++callSeq}` }
+    );
+    runner.setToolApprovalCallback(async () => ({ type: 'approve', scope: 'once' }) as never);
+    return { runner, parent, child, status };
+  }
+
+  for (const [picked, other] of [
+    ['alpha', 'beta'],
+    ['beta', 'alpha'],
+  ] as const) {
+    it(
+      `two agents with no profile each run their own body: dispatching ${picked} runs ${picked}`,
+      async () => {
+        writeAgent('alpha.md', agentFile('The alpha agent.', 'ALPHA-BODY-SENTINEL'));
+        writeAgent('beta.md', agentFile('The beta agent.', 'BETA-BODY-SENTINEL'));
+        const s = await markdownSession({
+          parentStep: dispatchOnce({ subagent: picked, task: 'x' }),
+          childStep: () => new AIMessage('child done'),
+        });
+        await s.runner.processMessages([new HumanMessage('go')]);
+        const text = systemTextOf(s.child.calls[0]);
+        expect(text).toContain(`${picked.toUpperCase()}-BODY-SENTINEL`);
+        expect(text).not.toContain(`${other.toUpperCase()}-BODY-SENTINEL`);
+        const [observation] = subagentObservations(s.parent);
+        expect(observation.content).toBe('child done');
+      },
+      HANG_GUARD_MS
+    );
+  }
+
+  it(
+    'a malformed file is warned with its path and field, and its valid sibling is still offered',
+    async () => {
+      writeAgent('good.md', agentFile('A good agent.', 'GOOD-BODY'));
+      writeAgent('bad.md', agentFile('A bad agent.', 'BAD-BODY', 'permissions: all\n'));
+      const s = await markdownSession({
+        parentStep: () => new AIMessage('no dispatch'),
+        childStep: () => new AIMessage('unused'),
+      });
+      const warnings = s.status.mock.calls
+        .map(([, message]) => String(message))
+        .filter((message) => message.startsWith('Subagent "'));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain(join('.gsloth', 'agents', 'bad.md'));
+      expect(warnings[0]).toContain('field "permissions"');
+      const description = s.runner.getAgent()!.getBoundTools!().find(
+        (t) => t.name === 'gth_subagent'
+      )!.description;
+      expect(description).toContain('- good: A good agent.');
+      expect(description).not.toContain('- bad:');
+    },
+    HANG_GUARD_MS
+  );
 });

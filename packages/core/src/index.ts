@@ -4,6 +4,7 @@ export { gthLeanAgentFactory } from '#src/core/gthLeanAgentFactory.js';
 // GS2-25 — the subagent offer, reachable from `AgentResolvers.getSubagentOffer`. Types only: the
 // planner and its messages are wired by the agent package and the runner, not by an embedder.
 export type {
+  MarkdownSubagentDispatch,
   OfferedSubagent,
   RefusedSubagent,
   SubagentOffer,

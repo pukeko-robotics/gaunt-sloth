@@ -162,6 +162,10 @@ async function harness(options: {
   parentTools: StructuredToolInterface[];
   childConfig?: Record<string, unknown>;
   mcpToolBindings?: McpToolBindings;
+  /** GS2-124 — a markdown agent's body and its standing tool list. */
+  prompt?: string;
+  standingTools?: readonly string[];
+  statusSink?: (level: unknown, message: string) => void;
 }): Promise<Harness> {
   const { GthSubagentExecutor } = await import('#src/modules/a2a/subagentExecutor.js');
   const { InProcessTransport } = await import('#src/modules/a2a/InProcessTransport.js');
@@ -176,7 +180,13 @@ async function harness(options: {
       boundTools: () => options.parentTools,
       mcpToolBindings: () => options.mcpToolBindings ?? new Map(),
     },
-    resolveProfile: async () => ({ config: childConfig, ownLayer: { layer: 'profile-own' } }),
+    resolveSubagent: async () => ({
+      config: childConfig,
+      ownLayer: { layer: 'profile-own' },
+      ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
+      ...(options.standingTools !== undefined ? { standingTools: options.standingTools } : {}),
+    }),
+    ...(options.statusSink ? { statusSink: options.statusSink as never } : {}),
   });
   const card = toSdkAgentCard(
     synthesiseSubagentAgentCard({ name: 'helper', description: 'A helper.' } as never)
@@ -194,7 +204,7 @@ const part = (content: { $case: 'text'; value: string } | { $case: 'data'; value
 
 function dispatch(
   task: string,
-  request: { profile: string; tools?: string[] } = { profile: 'helper' },
+  request: { subagent: string; tools?: string[] } = { subagent: 'helper' },
   returnImmediately = false
 ): SendMessageRequest {
   return {
@@ -359,7 +369,7 @@ describe('GthSubagentExecutor — the task lifecycle', () => {
       // Driven directly: the SDK refuses a follow-up on a terminal task before the executor sees
       // it, so the reachable case is a non-terminal task whose run is gone (a restart, a sweep).
       const { GthSubagentExecutor } = await import('#src/modules/a2a/subagentExecutor.js');
-      const resolveProfile = vi.fn();
+      const resolveSubagent = vi.fn();
       const executor = new GthSubagentExecutor({
         parent: {
           command: 'code',
@@ -367,9 +377,9 @@ describe('GthSubagentExecutor — the task lifecycle', () => {
           boundTools: () => [],
           mcpToolBindings: () => new Map(),
         },
-        resolveProfile,
+        resolveSubagent,
       });
-      const request = dispatch('again', { profile: 'helper' }).message!;
+      const request = dispatch('again', { subagent: 'helper' }).message!;
       // The follow-up carries a dispatch request too, so a fallback to a fresh run would take it.
       request.parts.push(part({ $case: 'data', value: { decisions: [{ type: 'approve' }] } }));
       const parked = { id: 'gone', contextId: 'ctx' } as Task;
@@ -380,7 +390,7 @@ describe('GthSubagentExecutor — the task lifecycle', () => {
           bus as never
         )
       ).rejects.toThrow(/No live subagent run/);
-      expect(resolveProfile).not.toHaveBeenCalled();
+      expect(resolveSubagent).not.toHaveBeenCalled();
     },
     HANG_GUARD_MS
   );
@@ -466,7 +476,7 @@ describe('GthSubagentExecutor — cancelTask stops the child', () => {
           boundTools: () => [countingTool(counter)],
           mcpToolBindings: () => new Map(),
         },
-        resolveProfile: async () => ({
+        resolveSubagent: async () => ({
           config: baseConfig({ llm: model }),
           ownLayer: { layer: 'profile-own' },
         }),
@@ -711,13 +721,13 @@ describe('GthSubagentExecutor — the child runs the parent’s own tool instanc
       const parentTools = await parentToolsFor(baseConfig());
       const narrowed = await harness({ step: finalOnly, parentTools });
       await narrowed.transport.sendMessage(
-        dispatch('x', { profile: 'helper', tools: ['read_file'] })
+        dispatch('x', { subagent: 'helper', tools: ['read_file'] })
       );
       expect(boundNames(narrowed.model)).toEqual(['read_file']);
 
       const refused = await harness({ step: finalOnly, parentTools });
       const failed = (await refused.transport.sendMessage(
-        dispatch('x', { profile: 'helper', tools: ['read_file', 'run_shell_command_typo'] })
+        dispatch('x', { subagent: 'helper', tools: ['read_file', 'run_shell_command_typo'] })
       )) as Task;
       expect(failed.status?.state).toBe(TaskState.TASK_STATE_FAILED);
     },
@@ -766,6 +776,126 @@ describe('GthSubagentExecutor — the task reaches the child', () => {
       await transport.sendMessage(dispatch('the isolated task'));
       const humans = (model.calls[0] ?? []).filter((m) => HumanMessage.isInstance(m));
       expect(humans.map((m) => m.content)).toEqual(['the isolated task']);
+    },
+    HANG_GUARD_MS
+  );
+});
+
+/** The child's system prompt, as the model received it on its first call. */
+const systemText = (model: ScriptedModel): string => {
+  const first = model.calls[0]?.[0];
+  if (!first || first.getType() !== 'system') return '';
+  const content = first.content;
+  if (typeof content === 'string') return content;
+  return content.map((block) => ('text' in block ? String(block.text) : '')).join('\n');
+};
+
+describe('GS2-124 — a markdown agent dispatch runs its own prompt and its own tool list', () => {
+  const finalOnly: Step = () => new AIMessage('ok');
+
+  it(
+    'appends the agent body to the child system prompt, after the project guidelines',
+    async () => {
+      writeFileSync(join(workDir, '.gsloth.guidelines.md'), 'GUIDELINES-SENTINEL-124');
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools: [],
+        childConfig: { filesystem: 'none' },
+        prompt: 'AGENT-BODY-SENTINEL-124',
+      });
+      await transport.sendMessage(dispatch('x'));
+      const text = systemText(model);
+      expect(text).toContain('GUIDELINES-SENTINEL-124');
+      expect(text).toContain('AGENT-BODY-SENTINEL-124');
+      expect(text.indexOf('AGENT-BODY-SENTINEL-124')).toBeGreaterThan(
+        text.indexOf('GUIDELINES-SENTINEL-124')
+      );
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'control: a dispatch with no agent body puts none in the child system prompt',
+    async () => {
+      writeFileSync(join(workDir, '.gsloth.guidelines.md'), 'GUIDELINES-SENTINEL-124');
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools: [],
+        childConfig: { filesystem: 'none' },
+      });
+      await transport.sendMessage(dispatch('x'));
+      expect(systemText(model)).toContain('GUIDELINES-SENTINEL-124');
+      expect(systemText(model)).not.toContain('AGENT-BODY-SENTINEL-124');
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'cannot widen: the file lists three tools, the parent bound one, and the child gets that one',
+    async () => {
+      const all = await parentToolsFor(baseConfig());
+      const parentRead = all.find((t) => t.name === 'read_file')!;
+      expect(all.some((t) => t.name === 'write_file')).toBe(true);
+      const notices: string[] = [];
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools: [parentRead],
+        standingTools: ['read_file', 'write_file', 'run_shell_command'],
+        statusSink: (_level, message) => notices.push(message),
+      });
+      const done = (await transport.sendMessage(dispatch('x'))) as Task;
+      expect(done.status?.state).toBe(TaskState.TASK_STATE_COMPLETED);
+      expect(boundNames(model)).toEqual(['read_file']);
+      // The parent's own instance, seen through a prototype view, never a rebuilt one.
+      expect(Object.getPrototypeOf(model.bound[0])).toBe(parentRead);
+      expect(notices.join('\n')).toMatch(/left out: write_file, run_shell_command/);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'narrows: the parent bound everything, and the child gets only the listed tools',
+    async () => {
+      const parentTools = await parentToolsFor(baseConfig());
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools,
+        standingTools: ['read_file', 'list_directory'],
+      });
+      await transport.sendMessage(dispatch('x'));
+      expect(boundNames(model)).toEqual(['list_directory', 'read_file']);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'an empty list means no tools at all',
+    async () => {
+      const parentTools = await parentToolsFor(baseConfig());
+      const { transport, model } = await harness({
+        step: finalOnly,
+        parentTools,
+        standingTools: [],
+      });
+      await transport.sendMessage(dispatch('x'));
+      expect(boundNames(model)).toEqual([]);
+    },
+    HANG_GUARD_MS
+  );
+
+  it(
+    'a per-dispatch tool outside the file list FAILS, even though the parent bound it',
+    async () => {
+      const parentTools = await parentToolsFor(baseConfig());
+      const { transport } = await harness({
+        step: finalOnly,
+        parentTools,
+        standingTools: ['read_file'],
+      });
+      const failed = (await transport.sendMessage(
+        dispatch('x', { subagent: 'helper', tools: ['write_file'] })
+      )) as Task;
+      expect(failed.status?.state).toBe(TaskState.TASK_STATE_FAILED);
     },
     HANG_GUARD_MS
   );

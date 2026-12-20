@@ -963,6 +963,12 @@ export interface GthAgentInitOptions {
    * so a child built without it would run unprompted what this agent would have stopped.
    */
   answersApprovals?: true;
+  /**
+   * GS2-124 — a markdown subagent's prompt (its file's body), appended as the last part of the
+   * system prompt by `buildSystemMessages`. Set only by the `gth_subagent` executor. It is an init
+   * option and not a config key, so no config file can set it and the config schema is unchanged.
+   */
+  subagentPrompt?: string;
 }
 
 export interface GthAgentInterface {

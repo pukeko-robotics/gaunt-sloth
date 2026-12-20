@@ -6,8 +6,8 @@
  * ## The protocol
  *
  * - **A dispatch** is a user message carrying the task as text and a data part
- *   `{ gthSubagentDispatch: { profile, tools? } }`. `profile` names the child profile; `tools`, when
- *   given, narrows the child's tool set further.
+ *   `{ gthSubagentDispatch: { subagent, tools? } }`. `subagent` names the offered subagent; `tools`,
+ *   when given, narrows the child's tool set further.
  * - **A child call that needs a decision** ends the turn at `INPUT_REQUIRED`. The status message
  *   carries a data part `{ actionRequests: [{ name, args }] }`, the child's pending calls in order.
  * - **The answer** is a follow-up message on the same task carrying a data part `{ decisions }`,
@@ -63,18 +63,16 @@ import { MemorySaver } from '@langchain/langgraph';
 import type { GthConfig } from '@gaunt-sloth/core/config.js';
 import type { CommandLineConfigOverrides } from '@gaunt-sloth/core/config/types.js';
 import { SUBAGENT_TOOL_NAME } from '@gaunt-sloth/core/config/shell-policy.js';
-import {
-  resolveSubagentProfileConfig,
-  type SubagentProfileConfig,
-} from '@gaunt-sloth/core/config/loader.js';
+import type { SubagentProfileConfig } from '@gaunt-sloth/core/config/loader.js';
 import type { McpToolBindings } from '@gaunt-sloth/core/core/approvals/mcpSubjects.js';
 import { GthLangChainAgent } from '@gaunt-sloth/core/core/GthLangChainAgent.js';
 import { addToolDisplaySecretConfig } from '@gaunt-sloth/core/core/toolDisplay.js';
-import type {
-  AgentResolvers,
-  AgentStreamEvent,
-  GthCommand,
-  StatusUpdateCallback,
+import {
+  StatusLevel,
+  type AgentResolvers,
+  type AgentStreamEvent,
+  type GthCommand,
+  type StatusUpdateCallback,
 } from '@gaunt-sloth/core/core/types.js';
 import { CHECKLIST_TOOL_NAME } from '@gaunt-sloth/core/core/outstandingWork.js';
 import { getNewRunnableConfig } from '@gaunt-sloth/core/utils/llmUtils.js';
@@ -99,10 +97,31 @@ export const SUBAGENT_EVENT_METADATA_KEY = 'gthSubagentEvent';
 /** The data-part key a dispatch message carries its {@link SubagentDispatchRequest} under. */
 export const SUBAGENT_DISPATCH_DATA_KEY = 'gthSubagentDispatch';
 
-/** What a dispatch asks for: the child profile, and optionally a narrower tool set. */
+/**
+ * What a dispatch asks for: the offered subagent, by its name, and optionally a narrower tool set.
+ *
+ * Keyed by the subagent's NAME, never its profile (GS2-124). Names are unique in the tool's enum;
+ * profiles are not. Two markdown agents with no profile, or one profile behind two agents, would
+ * otherwise resolve to one entry and each would run the other's prompt and tools.
+ */
 export interface SubagentDispatchRequest {
-  profile: string;
+  subagent: string;
   tools?: string[];
+}
+
+/**
+ * What a dispatch runs on: the resolved config and its own layer, plus, for a markdown agent, its
+ * prompt and its standing tool narrowing.
+ */
+export interface SubagentDispatchTarget {
+  /** The child's merged config, from core's side-effect-free resolution. */
+  readonly config: SubagentProfileConfig['config'];
+  /** The parts of it the child's profile declares itself; empty for a markdown agent. */
+  readonly ownLayer: SubagentProfileConfig['ownLayer'];
+  /** Appended to the child's system prompt (`GthAgentInitOptions.subagentPrompt`). */
+  readonly prompt?: string;
+  /** The agent file's `tools`: it can only drop tools, never add one. */
+  readonly standingTools?: readonly string[];
 }
 
 /**
@@ -142,11 +161,14 @@ export interface GthSubagentExecutorOptions {
   parent: SubagentParent;
   /** Where the child's status lines go. Never the parent's display; the default drops them. */
   statusSink?: StatusUpdateCallback;
-  /** Test seam: the child profile resolution. Defaults to core's side-effect-free resolver. */
-  resolveProfile?: (
-    profile: string,
+  /**
+   * The dispatch's target by subagent name. The `gth_subagent` tool supplies the resolutions its
+   * offer was decided on, so what the model was offered is what runs.
+   */
+  resolveSubagent: (
+    subagent: string,
     overrides: CommandLineConfigOverrides
-  ) => Promise<SubagentProfileConfig>;
+  ) => Promise<SubagentDispatchTarget>;
 }
 
 /** The inputs to {@link selectSubagentTools}. */
@@ -162,6 +184,12 @@ export interface SubagentToolSelection {
   parentMcpToolBindings: McpToolBindings;
   /** The per-dispatch restriction. A name in it that the child cannot have is an error. */
   restriction?: readonly string[];
+  /**
+   * GS2-124 — a markdown agent's standing narrowing (its `tools`). A name in it that the child
+   * cannot have is dropped, not an error: the parent's bound set differs by command (`ask` binds
+   * no `write_file`), and an agent file is written once for every command.
+   */
+  standingTools?: readonly string[];
 }
 
 /**
@@ -207,12 +235,19 @@ export function selectSubagentTools(input: SubagentToolSelection): StructuredToo
   const candidates = new Map<string, StructuredToolInterface>();
   for (const tool of input.childCandidates) if (tool?.name) candidates.set(tool.name, tool);
   const restriction = input.restriction ? new Set(input.restriction) : undefined;
+  const standing = input.standingTools ? new Set(input.standingTools) : undefined;
 
+  // WHY A SPEC'S TOOL LIST CAN ONLY FILTER (GS2-124, rulings 2 and 6). Every kept object is drawn
+  // from `parentTools`, the tools the parent bound; the agent file's list and the per-dispatch list
+  // are only consulted to skip one. No path turns a listed name into a tool, so a file naming
+  // `run_shell_command` in a session that did not bind it gets nothing, and a name the parent did
+  // bind still runs the parent's own instance, judged by the parent's rules.
   const kept: StructuredToolInterface[] = [];
   for (const parentTool of input.parentTools) {
     const name = parentTool?.name;
     if (!name || name === SUBAGENT_TOOL_NAME) continue;
     if (!wanted.has(name)) continue;
+    if (standing && !standing.has(name)) continue;
     if (restriction && !restriction.has(name)) continue;
     const instance = childInstanceFor(parentTool, candidates.get(name));
     if (instance) kept.push(instance);
@@ -269,12 +304,12 @@ export class GthSubagentExecutor implements AgentExecutor {
   private readonly runs = new Map<string, SubagentRun>();
   private readonly parent: SubagentParent;
   private readonly statusSink: StatusUpdateCallback;
-  private readonly resolveProfile: NonNullable<GthSubagentExecutorOptions['resolveProfile']>;
+  private readonly resolveSubagent: GthSubagentExecutorOptions['resolveSubagent'];
 
   constructor(options: GthSubagentExecutorOptions) {
     this.parent = options.parent;
     this.statusSink = options.statusSink ?? (() => {});
-    this.resolveProfile = options.resolveProfile ?? resolveSubagentProfileConfig;
+    this.resolveSubagent = options.resolveSubagent;
   }
 
   execute = async (ctx: RequestContext, bus: ExecutionEventBus): Promise<void> => {
@@ -405,16 +440,18 @@ export class GthSubagentExecutor implements AgentExecutor {
   private async startRun(taskId: string, message: Message): Promise<SubagentRun> {
     const request = readData(message, SUBAGENT_DISPATCH_DATA_KEY) as
       SubagentDispatchRequest | undefined;
-    if (!request || typeof request.profile !== 'string' || request.profile.length === 0) {
-      throw new Error(`A subagent dispatch must carry ${SUBAGENT_DISPATCH_DATA_KEY}.profile.`);
+    if (!request || typeof request.subagent !== 'string' || request.subagent.length === 0) {
+      throw new Error(`A subagent dispatch must carry ${SUBAGENT_DISPATCH_DATA_KEY}.subagent.`);
     }
-    const { config: resolved } = await this.resolveProfile(request.profile, this.parent.overrides);
+    const target = await this.resolveSubagent(request.subagent, this.parent.overrides);
+    const resolved = target.config;
     // The tool never offers such a profile. The executor refuses it as well, so a caller that
     // reaches the transport some other way still cannot spawn a profile that opted out. Checked
     // before anything is built or registered, and the throw becomes a FAILED task.
     if (!isAvailableAsSubagent(resolved)) {
       throw new Error(
-        `Profile "${request.profile}" is not available as a subagent (availableAsSubagent: false).`
+        `Subagent "${request.subagent}": its config is not available as a subagent ` +
+          '(availableAsSubagent: false).'
       );
     }
     // The child's own `tools` objects never bind: `init` would add them beside the resolver's.
@@ -422,10 +459,11 @@ export class GthSubagentExecutor implements AgentExecutor {
     const { tools: childOwnTools, ...childConfig } = resolved;
     const childOwnToolNames = configToolNames(childOwnTools);
     const parent = this.parent;
+    const statusSink = this.statusSink;
     const base = createResolvers();
     const resolvers: AgentResolvers = {
-      resolveTools: async (config, command) =>
-        selectSubagentTools({
+      resolveTools: async (config, command) => {
+        const kept = selectSubagentTools({
           childCandidates: await getDefaultTools(config, command),
           childConfigToolNames: childOwnToolNames,
           childMcpServers: Object.keys(config.mcpServers ?? {}),
@@ -433,7 +471,19 @@ export class GthSubagentExecutor implements AgentExecutor {
           parentTools: parent.boundTools(),
           parentMcpToolBindings: parent.mcpToolBindings(),
           restriction: request.tools,
-        }),
+          standingTools: target.standingTools,
+        });
+        const keptNames = new Set(kept.map((tool) => tool.name));
+        const dropped = (target.standingTools ?? []).filter((name) => !keptNames.has(name));
+        if (dropped.length > 0) {
+          statusSink(
+            StatusLevel.INFO,
+            `Subagent "${request.subagent}": tools listed in its agent file that this session ` +
+              `does not provide were left out: ${dropped.join(', ')}.`
+          );
+        }
+        return kept;
+      },
       // The kept MCP tools are the parent's, so the parent's client owns them and the child's
       // cleanup must never close it.
       cleanupTools: async () => {},
@@ -456,12 +506,10 @@ export class GthSubagentExecutor implements AgentExecutor {
     };
     this.runs.set(taskId, run);
     // The parent's interrupt posture as well as its command (see `SubagentParent.answersApprovals`).
-    await agent.init(
-      parent.command,
-      childConfig as GthConfig,
-      new MemorySaver(),
-      parent.answersApprovals?.() === true ? { answersApprovals: true } : undefined
-    );
+    await agent.init(parent.command, childConfig as GthConfig, new MemorySaver(), {
+      ...(parent.answersApprovals?.() === true ? { answersApprovals: true as const } : {}),
+      ...(target.prompt !== undefined ? { subagentPrompt: target.prompt } : {}),
+    });
     return run;
   }
 

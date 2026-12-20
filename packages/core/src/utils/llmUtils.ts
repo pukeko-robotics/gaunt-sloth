@@ -376,14 +376,22 @@ export function readChatPrompt(config: PromptReadConfig): string {
   return readPromptSegment('chat', config);
 }
 
+/**
+ * The system prompt: backstory, guidelines, the mode prompt, the system segment, then a markdown
+ * subagent's own prompt when one is given (GS2-124). The agent prompt goes last so the child still
+ * follows the project's guidelines. Placing it last, as an addition rather than a replacement, is
+ * PROVISIONAL pending Andrew's ruling on GS2-124 product question Q2.
+ */
 export function buildSystemMessages(
   config: GthConfig,
-  modePrompt?: string | null
+  modePrompt?: string | null,
+  subagentPrompt?: string
 ): SystemMessage[] {
   const parts = [readBackstory(config), readGuidelines(config)];
   if (modePrompt) parts.push(modePrompt);
   const systemPrompt = readSystemPrompt(config);
   if (systemPrompt) parts.push(systemPrompt);
+  if (subagentPrompt) parts.push(subagentPrompt);
   const content = parts.filter(Boolean).join('\n');
   return content.trim() ? [new SystemMessage(content)] : [];
 }

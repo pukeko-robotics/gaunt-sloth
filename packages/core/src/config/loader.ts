@@ -323,10 +323,15 @@ function resolveConfigPath(
  *
  * `ownLayer` is a capture slot: each load branch writes the profile's composed layer into it
  * before the un-profiled global config is merged underneath.
+ *
+ * `modelApplied` (GS2-124) is set when a `model` override retargeted a raw LLM spec. A module
+ * config whose `configure()` returns a built model has no spec to retarget, so the override is not
+ * applied there and the slot stays `false`.
  */
 interface ConfigLoadContext {
   readonly pure: boolean;
   readonly ownLayer?: { value: Record<string, unknown> | undefined };
+  readonly modelApplied?: { value: boolean };
 }
 
 /** The session load's context: every process-global effect applied, no own-layer capture. */
@@ -1280,12 +1285,19 @@ function pickSubagentOverrides(overrides: CommandLineConfigOverrides): CommandLi
   const picked: CommandLineConfigOverrides = {};
   if (overrides.global !== undefined) picked.global = overrides.global;
   if (overrides.verbose !== undefined) picked.verbose = overrides.verbose;
+  if (overrides.customConfigPath !== undefined) {
+    picked.customConfigPath = overrides.customConfigPath;
+  }
   return picked;
 }
 
 /**
  * GS2-25 — the command-line overrides a subagent inherits from this session: `global` and
- * `verbose`, as the last {@link initConfig} received them, and nothing else.
+ * `verbose`, as the last {@link initConfig} received them, and `customConfigPath` (GS2-124).
+ *
+ * `customConfigPath` is recorded for a markdown agent that names no profile, which runs on the
+ * session's own config ({@link resolveMarkdownAgentConfig}). {@link resolveSubagentProfileConfig}
+ * never reads it, so a profile entry resolves exactly as it does without it.
  *
  * Recorded by the session load only. {@link resolveSubagentProfileConfig} never writes it, so
  * resolving a child profile cannot change what the next child inherits. It exists because the
@@ -1374,6 +1386,56 @@ export async function resolveSubagentProfileConfig(
         : {}),
     },
   };
+}
+
+/** What a markdown agent asks of its base config; see {@link resolveMarkdownAgentConfig}. */
+export interface MarkdownAgentConfigRequest {
+  /** A named profile; absent means the parent session's own config. */
+  readonly profile?: string;
+  /** A model id for the base config's provider; absent means its own model. */
+  readonly model?: string;
+}
+
+/** {@link resolveMarkdownAgentConfig}'s result. */
+export interface MarkdownAgentConfig extends SubagentProfileConfig {
+  /**
+   * Whether the requested `model` was applied. `false` when none was requested, and when the base
+   * is a module config that returns a built model, which has no spec to retarget. The caller must
+   * refuse an agent whose model was requested and not applied, or it would run the wrong model.
+   */
+  modelApplied: boolean;
+}
+
+/**
+ * GS2-124 — resolve a markdown agent's base config inside a running session, with no effect on the
+ * session: the same pure load as {@link resolveSubagentProfileConfig}.
+ *
+ * - **Profile:** the agent's `profile`, else the parent's own `identityProfile`. With no profile
+ *   the parent's `customConfigPath` is passed too, so "no profile" means the parent's own config.
+ * - **Model:** the agent's `model`, applied through the BATCH-1 load-time override, which retargets
+ *   the raw LLM spec before the provider builds it. Whether it applied is reported, never assumed.
+ * - **Own layer:** carries nothing. A markdown agent's card is synthesised from its file, never
+ *   taken from the profile behind it, because one profile may back several agents.
+ *
+ * @throws ConfigDiscoveryError when the base config does not resolve, as `initConfig` would.
+ */
+export async function resolveMarkdownAgentConfig(
+  request: MarkdownAgentConfigRequest,
+  parentOverrides: CommandLineConfigOverrides,
+  parentIdentityProfile: string | undefined
+): Promise<MarkdownAgentConfig> {
+  const childOverrides: CommandLineConfigOverrides = {};
+  const identityProfile = request.profile ?? parentIdentityProfile;
+  if (identityProfile !== undefined) childOverrides.identityProfile = identityProfile;
+  if (parentOverrides.global !== undefined) childOverrides.global = parentOverrides.global;
+  if (parentOverrides.verbose !== undefined) childOverrides.verbose = parentOverrides.verbose;
+  if (request.profile === undefined && parentOverrides.customConfigPath !== undefined) {
+    childOverrides.customConfigPath = parentOverrides.customConfigPath;
+  }
+  if (request.model !== undefined) childOverrides.model = request.model;
+  const modelApplied = { value: false };
+  const config = await loadConfig(childOverrides, { pure: true, modelApplied });
+  return { config, ownLayer: { layer: 'profile-own' }, modelApplied: modelApplied.value };
 }
 
 /** The load behind {@link initConfig} and {@link resolveSubagentProfileConfig}. */
@@ -1850,6 +1912,7 @@ async function buildFromJsonConfig(
         // the provider builds an instance from it, rather than cloning/mutating an already-built
         // instance. `gth batch --models` is the only current caller.
         llmConfig.model = commandLineConfigOverrides.model;
+        if (context.modelApplied) context.modelApplied.value = true;
       }
       // Import the appropriate config module
       const configModule = await import(`#src/providers/${llmType}.js`);

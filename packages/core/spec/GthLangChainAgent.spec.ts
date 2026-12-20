@@ -2146,7 +2146,8 @@ describe('GthLangChainAgent', () => {
         expect(readModePromptMock).toHaveBeenCalledWith(undefined, expect.anything());
         expect(buildSystemMessagesMock).toHaveBeenCalledWith(
           expect.objectContaining({ prompts: { guidelines: sentinel } }),
-          'chat-mode-prompt'
+          'chat-mode-prompt',
+          undefined
         );
         const systemPrompt = createAgentMock.mock.calls.at(-1)?.[0].systemPrompt as
           string | undefined;
@@ -2160,7 +2161,11 @@ describe('GthLangChainAgent', () => {
 
         expect(readModePromptMock).toHaveBeenCalledWith('code', expect.anything());
         expect(readModePromptMock).not.toHaveBeenCalledWith('chat', expect.anything());
-        expect(buildSystemMessagesMock).toHaveBeenCalledWith(expect.anything(), 'code-mode-prompt');
+        expect(buildSystemMessagesMock).toHaveBeenCalledWith(
+          expect.anything(),
+          'code-mode-prompt',
+          undefined
+        );
         // GS2-27: code mode now composes the SHARED code-mode notes on top of the base prompt (the
         // cwd/path-model note + OS/shell-dialect note the deep backend has always carried), so the
         // systemPrompt starts with the base and is no longer bare.
@@ -2173,7 +2178,11 @@ describe('GthLangChainAgent', () => {
         await agent.init('exec', mockConfig);
 
         expect(readModePromptMock).toHaveBeenCalledWith('exec', expect.anything());
-        expect(buildSystemMessagesMock).toHaveBeenCalledWith(expect.anything(), 'exec-mode-prompt');
+        expect(buildSystemMessagesMock).toHaveBeenCalledWith(
+          expect.anything(),
+          'exec-mode-prompt',
+          undefined
+        );
       });
 
       // GS2-27: the OS + shell-dialect note (EXT-26) and the real-cwd / path-model note (EXT-13)

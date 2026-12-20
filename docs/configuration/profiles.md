@@ -207,7 +207,8 @@ prints a warning naming the entry and the reason.
 
 ### How the agent dispatches a subagent (gth_subagent)
 
-Declaring `subagents` is the whole opt-in: the agent gets a built-in `gth_subagent` tool listing each
+Declaring `subagents`, or adding an [agent file](#subagents-defined-in-markdown-files), is the whole
+opt-in: the agent gets a built-in `gth_subagent` tool listing each
 available subagent with the description and skills from its [card](#a-subagents-identity-agentcard-and-opting-out-availableassubagent).
 The model calls it with the subagent's name, the task, and optionally a narrower list of tools.
 
@@ -283,6 +284,53 @@ example above, `.gsloth/.gsloth-settings/cheap/.gsloth.config.json`:
 - `availableAsSubagent` — `false` stops this profile being dispatched as a subagent: its entry is
   left out of `gth_subagent`, with a warning. Default: `true`. Unlike the card, it is read from the
   profile's whole config, so `false` in your global `~/.gsloth` config opts out every profile.
+
+### Subagents defined in markdown files
+
+A subagent can also be one markdown file: a few lines of frontmatter, then the prompt it works to. To
+give the agent a read-only code finder, save this as `.gsloth/agents/finder.md` in your project:
+
+```markdown
+---
+description: Finds where a symbol is defined and used, and answers with file paths and line numbers.
+tools: read_file, list_directory, gth_grep
+---
+You search this codebase. Answer with file paths and line numbers, and do not edit anything.
+```
+
+The next `gth code` session offers `finder` through `gth_subagent`, beside any `subagents` entries.
+Files are read from `.gsloth/agents/` in the project and from `~/.gsloth/agents/`, direct children
+ending in `.md` only. A project file hides a global file of the same name, and a `--global` run reads
+only `~/.gsloth/agents/`.
+
+| Key | Required | Meaning |
+|-----|----------|---------|
+| `description` | yes | What the agent reads about this subagent when it chooses one. |
+| `name` | no | The name the agent selects it by. Default: the file name without `.md`. Letters, digits, `-` and `_`, up to 64. |
+| `profile` | no | A [named profile](#identity-profiles) to run on, exactly as a `subagents` entry's `profile`. Default: the session's own config. |
+| `model` | no | A model id for that config's provider, such as `claude-haiku-5-5`. `inherit` means the config's own model. Works only when the config is a JSON file; on a `.gsloth.config.js`, `.mjs` or `.ts` that builds its own model the file is refused, because the model could not be changed. |
+| `tools` | no | The tools the subagent may use, as a list or one comma-separated line. It only narrows the tools the subagent would otherwise get: a tool this session does not have is left out. `[]` means no tools. |
+| `availableAsSubagent` | no | `false` keeps the file but stops the agent dispatching it. |
+
+The body is added at the end of the subagent's system prompt, after your project guidelines, so the
+subagent still follows them.
+
+Any other key is refused, and so is the whole file. That includes `permissions`, `allowedTools` and
+`approvals`: a subagent's tool calls are decided by the session's own approvals, as described above,
+and `tools` is the one way a file limits what its subagent can do. A file that cannot be used is left
+out with one warning naming the file and the field:
+
+```text
+Subagent "finder" (.gsloth/agents/finder.md) is not available to the code command: field "permissions" is not supported: a subagent's tool calls are judged by the parent session's approval rules. Use "tools" to narrow what the subagent can call.
+```
+
+The other agent files are still offered. A file named the same as a `subagents` entry is refused, and
+the entry is used.
+
+**Agent files in a repository you cloned** are offered too. Such a file can put text into the
+agent's prompt, and pick a profile and a model, so it can choose what you spend. It cannot add a tool,
+redefine one, change your approvals or run code: the subagent only gets tools your session already
+has, and your approvals decide each call it makes.
 
 ## AG-UI Server Configuration
 
