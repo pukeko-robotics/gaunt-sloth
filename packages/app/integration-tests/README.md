@@ -64,12 +64,13 @@ exits 1 on an unknown name before vitest starts.
 ### The `openai` config pins the lowest reasoning effort
 
 `configs/openai.gsloth.config.json` sets `llm.reasoning.effort` to `none`, the lowest setting
-OpenAI's current models accept (they reject `minimal` with a 400), and it must keep it. At default
-effort a strict `json_schema` request whose schema has a nullable inside an array item can enter an
-unterminated constrained decode: the model emits closing punctuation for ever, no HTTP response is
-ever produced, and the call dies at whatever budget the caller set. It is probabilistic, so it reads
-as provider flakiness rather than as anything reproducible. The lowest effort setting is what avoids
-it.
+OpenAI's current models accept (they reject `minimal` with a 400), and it must keep it. On OpenAI's
+small reasoning models a strict `json_schema` request whose schema has a nullable inside an array
+item can enter an unterminated constrained decode at default effort: the model emits closing
+punctuation for ever, no HTTP response is ever produced, and the call dies at whatever budget the
+caller set. It is probabilistic, so it reads as provider flakiness rather than as anything
+reproducible. The lowest effort setting is the one measured to avoid it; whether `gpt-6-luna` hangs at
+higher effort has not been measured, so do not raise it without measuring.
 
 Reasoning effort is a generation setting: it cannot change the schema that is sent, so it does not
 weaken what `structuredOutput.xx-small.it.ts` guards on this provider (a request the API rejects for
