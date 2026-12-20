@@ -544,7 +544,11 @@ export interface SubagentNode {
    * redacted and neutralised (REL-22), safe to paint verbatim.
    */
   tools?: string[];
-  status: 'running' | 'done';
+  /**
+   * `done` once the call's result (or end) arrived. `stopped` when the turn ended first, by
+   * cancellation or an error, so no result will ever come: see {@link settleSubagentTree}.
+   */
+  status: 'running' | 'done' | 'stopped';
   /**
    * The subagent's returned result text, once `tool_result` arrives. Already redacted and
    * neutralised with line breaks kept (REL-22), safe to paint verbatim line by line.
@@ -815,6 +819,31 @@ export function foldSubagentTree(
 ): SubagentTreeViewModel {
   const buffers = new Map<string, string>();
   return events.reduce((acc, ev) => foldSubagentEvents(acc, ev, buffers), state);
+}
+
+/**
+ * [[TUI-C113]] — the number of subagent dispatches running now: the nodes still `running`. The
+ * status bar draws it as `subagents: N`.
+ */
+export function runningSubagentCount(tree: SubagentTreeViewModel): number {
+  return tree.nodes.filter((n) => n.status === 'running').length;
+}
+
+/**
+ * [[TUI-C113]] — close every node the turn left `running`, as `stopped`. Called when a turn ends.
+ *
+ * A node only becomes `done` when its call's result arrives, and a turn cancelled with Esc or ended
+ * by an error stops the stream before that result exists. Nothing else would ever close such a
+ * node, so without this the running count would stay up for the rest of the session. A dispatch
+ * cannot outlive its turn (`gth_subagent` runs inside the parent's tool call), so anything still
+ * running at the turn's end is over. It is marked `stopped` rather than `done` because it did not
+ * finish, and the debug panel must not show it as a completed dispatch.
+ */
+export function settleSubagentTree(tree: SubagentTreeViewModel): SubagentTreeViewModel {
+  if (!tree.nodes.some((n) => n.status === 'running')) return tree;
+  return {
+    nodes: tree.nodes.map((n) => (n.status === 'running' ? { ...n, status: 'stopped' } : n)),
+  };
 }
 
 /* ------------------------------------------------------------------------- *

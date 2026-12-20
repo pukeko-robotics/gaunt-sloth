@@ -83,6 +83,39 @@ export function backgroundSegment(count: number | undefined): string | null {
 }
 
 /**
+ * [[TUI-C113]] — the running row's subagent segment: `subagents: N`, where N is the number of
+ * `gth_subagent` dispatches running now (`runningSubagentCount` over the view model's subagent
+ * tree), and nothing at all while N is 0.
+ *
+ * **Hidden at 0, like `bg: N` and for the same reason.** Zero is the ordinary state, and most
+ * sessions never dispatch a subagent, so drawing `subagents: 0` would spend columns on every one of
+ * them; the segment appearing at all is what says a subagent is working.
+ *
+ * **On the running row, not beside `bg: N` on the idle row.** A dispatch runs inside the parent's
+ * tool call, so it only ever runs while a turn does, and the idle row is never drawn while a turn
+ * runs: on the idle row the count would always be 0. The App also settles the tree when a turn ends
+ * (`settleSubagentTree`), so a cancelled or failed dispatch cannot leave the count standing.
+ *
+ * **Last on the running row's text, so it gives way first.** It is appended after the interrupt
+ * hint inside the same `truncate-end` text, so on a narrow terminal the render clips it before
+ * `(Esc to interrupt)`, which says how to stop the run and outranks a count. One edge: at the
+ * width that exactly fits the hint plus whatever holds beside it (nothing, or the `⚡ Bypass` badge
+ * at `bypass`), the clip's `…` takes the hint's last cell. The row's other rules hold unchanged:
+ * at every rung but `bypass` the approvals badge shrinks before this text does, as it does before
+ * the idle segments; at `bypass` the badge holds and this text's tail goes.
+ */
+export function subagentSegment(count: number | undefined): string | null {
+  return count !== undefined && count > 0 ? `subagents: ${count}` : null;
+}
+
+/** [[TUI-C113]] — the running row's text after the spinner, with the subagent segment if any. */
+export function runningRowText(activity: string | undefined, subagentCount?: number): string {
+  const segment = subagentSegment(subagentCount);
+  const base = `${activity ?? RUNNING_LABEL_DEFAULT} ${RUNNING_INTERRUPT_HINT}`;
+  return segment ? `${base}${SEPARATOR}${segment}` : base;
+}
+
+/**
  * CFG-38 — assemble the idle bar's dim segment run, and make the ONE width decision this bar has.
  *
  * Pure, and exported, for the reason `ruleWidth` and `launchBannerRows` are: the decision below is
@@ -279,6 +312,7 @@ export function StatusBar({
   modelProviderType,
   turnCount,
   backgroundCount,
+  subagentCount,
   debugHint,
   approvals,
   columns,
@@ -312,6 +346,8 @@ export function StatusBar({
   turnCount?: number;
   /** [[EXT-219]] — background commands running; drawn as `bg: N` only while above zero. */
   backgroundCount?: number;
+  /** [[TUI-C113]] — subagent dispatches running; drawn on the running row as `subagents: N`. */
+  subagentCount?: number;
   /** When the docked debug panel is open but unfocused, surface how to step into it. */
   debugHint?: boolean;
   /**
@@ -361,7 +397,7 @@ export function StatusBar({
       <Box>
         <Box flexShrink={badgeHolds ? 1 : 0}>
           <Text color="yellow" wrap="truncate-end">
-            <Spinner type="dots" /> {activity ?? RUNNING_LABEL_DEFAULT} {RUNNING_INTERRUPT_HINT}
+            <Spinner type="dots" /> {runningRowText(activity, subagentCount)}
           </Text>
         </Box>
         {approvalsBadge}
