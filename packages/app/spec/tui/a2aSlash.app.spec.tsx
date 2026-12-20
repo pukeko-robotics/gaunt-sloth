@@ -8,6 +8,9 @@ import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import type { ServedTaskEvent } from '@gaunt-sloth/agent/modules/a2a/servedExecutor.js';
+import type { GthConfig } from '@gaunt-sloth/core/config.js';
+import { A2AExposeSession } from '@gaunt-sloth/agent/modules/a2aExpose.js';
+import { A2APeerConnection } from '@gaunt-sloth/agent/modules/a2aConnect.js';
 import type { TuiAgent } from '#src/tui/types.js';
 import { App } from '#src/tui/components/App.js';
 
@@ -85,6 +88,58 @@ describe('GS2-123 — /a2a in the App', () => {
       await submit(stdin, lastFrame, '/a2a expose 99999');
       await vi.waitFor(() => expect(lastFrame()).toContain('needs a port from 0 to 65535'));
       expect(applyA2A).not.toHaveBeenCalled();
+    } finally {
+      unmount();
+    }
+  });
+
+  /**
+   * Review finding 1: no `/a2a connect` notice repeats a target that did not parse as a port or
+   * host:port, so a pasted token does not land in the transcript. The two name-shaped values go
+   * through a real `A2AExposeSession` and `A2APeerConnection`, as in the session module. Fake,
+   * credential-shaped values, built at run time.
+   */
+  it.each([
+    ['GitHub-token-shaped', 'ghp' + '_' + 'K'.repeat(36), 'No a2aAgents entry has that name'],
+    [
+      'JWT-shaped',
+      'eyJ' + 'hbGciOiJub25lIn0' + '.' + 'eyJzdWIiOiJ4In0' + '.' + 'W'.repeat(20),
+      'No a2aAgents entry has that name',
+    ],
+    [
+      'header-shaped',
+      'Authorization:Bearer_' + 'V'.repeat(24),
+      '/a2a connect needs a port, a host:port or the name of an a2aAgents entry',
+    ],
+    [
+      'query-token-shaped',
+      'token=' + 'U'.repeat(24),
+      '/a2a connect needs a port, a host:port or the name of an a2aAgents entry',
+    ],
+  ])('a %s connect target is refused without being repeated', async (_kind, secret, title) => {
+    const config = {
+      a2aAgents: { alpha: { agentId: 'alpha', agentUrl: 'http://127.0.0.1:1' } },
+    } as unknown as GthConfig;
+    const session = new A2AExposeSession({ config, peer: new A2APeerConnection({ config }) });
+    const notices: unknown[] = [];
+    const agent: TuiAgent = {
+      async *runTurn() {
+        yield { type: 'text', delta: 'ok' };
+      },
+      applyA2A: async (action) => {
+        const notice = await session.apply(action);
+        notices.push(notice);
+        return notice;
+      },
+    };
+    const { stdin, lastFrame, unmount } = render(<App {...baseProps} agent={agent} />);
+    try {
+      await vi.waitFor(() => expect(lastFrame()).toContain('>'));
+      await submit(stdin, lastFrame, `/a2a connect ${secret}`);
+      await vi.waitFor(() => expect(lastFrame()).toContain(title));
+      expect(JSON.stringify(notices)).not.toContain(secret.slice(-16));
+      // The notice is the only thing the transcript gained; it holds no part of the value.
+      expect(lastFrame()).not.toContain(secret.slice(-16));
     } finally {
       unmount();
     }

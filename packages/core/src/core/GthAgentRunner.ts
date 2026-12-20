@@ -2240,6 +2240,18 @@ export class GthAgentRunner {
     // remote agent.
     const remote = tool.origin?.kind === 'remote-agent';
 
+    // GS2-123 — a remote request whose mark named no agent or task. Refused before everything,
+    // `bypass` included: no rung, list or rater may judge another machine's call, and a person
+    // cannot either when nothing says whose call it is.
+    if (remote && tool.origin?.unattributed) {
+      return this.stage(record, 'unattributed-remote', {
+        type: 'reject',
+        message:
+          'Refused: a remote agent asked for this call without saying which agent or task it ' +
+          'came from, so it cannot be shown to anyone to approve.',
+      });
+    }
+
     // (0) Does the rung IN FORCE gate this tool at all? Same shared predicate the agent built the
     // interrupt from, asked about this one call, so the wiring and the decision cannot disagree.
     // Scope `once`, so nothing is written to any allow-list: this is not a grant, it is the absence

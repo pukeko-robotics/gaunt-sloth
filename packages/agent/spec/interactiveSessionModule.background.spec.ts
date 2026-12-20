@@ -204,16 +204,28 @@ beforeEach(() => {
   runnerInstanceMock.getApprovalCaptures.mockReturnValue([]);
 });
 
+/**
+ * The time the list's running figure is measured against. Held still, so the figure is exactly
+ * known and a slow runner cannot push it past a second.
+ */
+const FROZEN_NOW = Date.UTC(2026, 0, 1);
+
 describe('interactiveSessionModule — /background (EXT-220)', () => {
   it('bare /background prints the list, as /background list does', async () => {
-    fakeCommand('bg-1', '');
-    await runSession('/background', '/background list', 'exit');
+    vi.useFakeTimers({ toFake: ['Date'], now: FROZEN_NOW });
+    try {
+      fakeCommand('bg-1', '');
+      vi.setSystemTime(FROZEN_NOW + 250);
+      await runSession('/background', '/background list', 'exit');
+    } finally {
+      vi.useRealTimers();
+    }
     const notices = noticeCalls();
     expect(notices.map((n) => n.title)).toEqual([
       'Background commands (1 running)',
       'Background commands (1 running)',
     ]);
-    expect(notices[0].lines[0]).toMatch(/^bg-1 {2}running \d+ms {2}cmd-bg-1$/);
+    expect(notices[0].lines[0]).toBe('bg-1  running 250ms  cmd-bg-1');
     expect(runnerInstanceMock.processMessages).not.toHaveBeenCalled();
   });
 

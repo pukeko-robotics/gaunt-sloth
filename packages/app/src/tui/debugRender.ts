@@ -270,6 +270,7 @@ const STAGE_LABELS: Record<ApprovalDecidingStage, string> = {
   rater: 'the auto-rater',
   'tool-open-world-floor': 'the open-world floor on a non-shell tool call',
   'unrated-rung': 'the rung itself — it consults no model, so a person decides',
+  'unattributed-remote': 'a remote request that named no agent or task, refused unasked',
 };
 
 /** What became of the call, in the words the notices use. */

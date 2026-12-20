@@ -27,7 +27,9 @@
  * share: `a2a_agent_<id>`, whose agent is fixed by config, and `a2a_peer` (`A2APeerTool.ts`), whose
  * agent the user picks with `/a2a connect` while the session runs. The caller is told which agent
  * to reach when a call starts, and the exchange keeps that agent, so a replay after an approval
- * goes back to the same agent even if the user has connected another one since.
+ * goes back to the same agent even if the user has connected another one since. A replay that
+ * finds no exchange is refused rather than sent again (see `isResumedCall`): the agent it would
+ * reach and the request the approval would answer are both unknown to it.
  *
  * @experimental A2A support is experimental and may change.
  * @module
@@ -35,7 +37,7 @@
 import type { Message, Task } from '@a2a-js/sdk';
 import { TaskState } from '@a2a-js/sdk';
 import { tool } from '@langchain/core/tools';
-import { interrupt } from '@langchain/langgraph';
+import { getConfig, interrupt } from '@langchain/langgraph';
 import { z } from 'zod';
 import { A2AClientWrapper, type A2AClientConfig } from '#src/modules/a2a/A2AClientWrapper.js';
 import {
@@ -86,7 +88,57 @@ interface RemoteExchange {
 /** How many calls' exchanges are kept for replay. Older ones are long finished. */
 const MAX_KEPT_EXCHANGES = 100;
 
-/** Read a result into the exchange: one more round when the task parked, else the outcome. */
+/**
+ * The tool's answer when a resumed call finds no exchange kept for it: refused rather than sent
+ * again, because neither the agent it would reach nor the request the approval answered is known.
+ */
+export const A2A_RESUMED_WITHOUT_EXCHANGE_ANSWER =
+  'Not sent: this call was waiting on an approval, and the request that approval answered is no ' +
+  'longer held, so it cannot be matched to the answer. Ask the agent again if it is still needed.';
+
+/**
+ * The tool's answer when a remote agent parks a task without saying which task it is. See
+ * `record`.
+ */
+export const A2A_UNIDENTIFIED_TASK_ANSWER =
+  'Refused: the remote agent asked for an approval without naming its task, so the request ' +
+  'cannot be attributed to it and was not shown.';
+
+/**
+ * Is the graph resuming the task this tool body runs in? LangGraph re-runs a tool body from the
+ * top on resume, and the exchange map is what lets a replay walk the rounds already made instead
+ * of sending again. When a resumed call finds no exchange (a new process resumed a checkpoint,
+ * or the entry was evicted), sending afresh would put the message to whatever agent is reached
+ * now, and the replayed `interrupt()` would hand the earlier answer to a request nobody saw. So a
+ * resumed call with no exchange refuses instead.
+ *
+ * LangGraph exposes no public "is resuming" signal; this reads the task's scratchpad, which is
+ * where `interrupt()` itself reads its resume values from (`@langchain/langgraph`'s
+ * `interrupt.js`). A resume value pending for this task, or a resume given to the whole graph, is
+ * a resume. Outside a graph there is nothing to resume.
+ */
+function isResumedCall(): boolean {
+  let configurable: Record<string, unknown> | undefined;
+  try {
+    configurable = getConfig()?.configurable;
+  } catch {
+    return false;
+  }
+  const scratchpad = configurable?.__pregel_scratchpad as
+    { resume?: unknown[]; nullResume?: unknown } | undefined;
+  return (scratchpad?.resume?.length ?? 0) > 0 || scratchpad?.nullResume !== undefined;
+}
+
+/** Thrown by `record` for a parked task with no id; reported as the tool's answer. */
+class UnidentifiedRemoteTaskError extends Error {}
+
+/**
+ * Read a result into the exchange: one more round when the task parked, else the outcome.
+ *
+ * A parked task must name itself. Its id goes into the interrupt's `gthRemoteAgent` mark, and the
+ * approval gate recognises a remote agent's request by that mark alone, so a task with no id would
+ * have its request judged as this session's own call. It is refused before any interrupt.
+ */
 function record(exchange: RemoteExchange, result: Message | Task): void {
   const task = 'status' in result ? (result as Task) : undefined;
   if (task) {
@@ -98,6 +150,9 @@ function record(exchange: RemoteExchange, result: Message | Task): void {
       ? readActionRequests(task.status.message)
       : undefined;
   if (requests && requests.length > 0) {
+    if (typeof task?.id !== 'string' || task.id.length === 0) {
+      throw new UnidentifiedRemoteTaskError(A2A_UNIDENTIFIED_TASK_ANSWER);
+    }
     exchange.rounds.push({ requests, delivered: false });
     return;
   }
@@ -162,6 +217,7 @@ export function createRemoteAgentCaller(options: A2AAgentToolOptions = {}): Remo
       if (options.answerRemoteApprovals && callId) {
         let exchange = exchanges.get(callId);
         if (!exchange) {
+          if (isResumedCall()) return A2A_RESUMED_WITHOUT_EXCHANGE_ANSWER;
           const remote = pick();
           if (typeof remote === 'string') return remote;
           exchange = { remote, taskId: '', contextId: '', rounds: [] };
@@ -184,6 +240,7 @@ export function createRemoteAgentCaller(options: A2AAgentToolOptions = {}): Remo
     } catch (error) {
       // LangGraph's suspension is control flow, not a failure: it must reach the graph.
       if ((error as Error)?.name === 'GraphInterrupt') throw error;
+      if (error instanceof UnidentifiedRemoteTaskError) return error.message;
       return `Error communicating with agent: ${(error as Error).message}`;
     }
   };

@@ -91,15 +91,46 @@ describe('/a2a — the grammar', () => {
     );
   });
 
+  /**
+   * Review finding 1: a refusal never repeats a target that did not parse, because a token pasted
+   * in the wrong place is as likely as a typo. Fake, credential-shaped values, built at run time.
+   * Those shaped like an a2aAgents key parse as a name; `a2aConnect.spec.ts` pins their notice.
+   */
+  const FAKE_CREDENTIALS = [
+    ['a header', 'Authorization:Bearer_' + 'Z'.repeat(24)],
+    ['a query-style token', 'token=' + 'Q'.repeat(24)],
+    ['a host:port with a token for a port', 'localhost:' + '9'.repeat(5) + 'x'],
+  ] as const;
+  it.each(FAKE_CREDENTIALS)('connect refuses %s without repeating it', (_kind, secret) => {
+    const result = dispatch(`/a2a connect ${secret}`);
+    expect(result.a2a).toBeUndefined();
+    expect(result.notice?.tone).toBe('warn');
+    expect(JSON.stringify(result.notice)).not.toContain(secret);
+    expect(JSON.stringify(result.notice)).not.toContain(secret.slice(-12));
+  });
+
+  it('a mistyped connect does not repeat its target either', () => {
+    const secret = 'ghp' + '_' + 'F'.repeat(36);
+    const result = dispatch(`/a2a conect ${secret}`);
+    expect(result.a2a).toBeUndefined();
+    expect(result.notice?.title).toBe('Unknown /a2a form');
+    expect(JSON.stringify(result.notice)).not.toContain('F'.repeat(12));
+  });
+
+  it('a port out of range is refused without repeating it', () => {
+    const notice = parseA2AArgs(['connect', '99999']);
+    expect('title' in notice && notice.title).toBe('/a2a connect needs a port from 1 to 65535');
+  });
+
   it('a scheme typed without slashes is refused as a URL, not read as a host named http', () => {
     const notice = parseA2AArgs(['connect', 'http:4100']);
     expect('title' in notice && notice.title).toBe('/a2a connect takes no URL');
   });
 
-  it('names the bad connect port in the title', () => {
+  it('says the host:port needs a valid port, without repeating it', () => {
     const notice = parseA2AArgs(['connect', 'host:99999']);
     expect('title' in notice && notice.title).toBe(
-      '/a2a connect needs a port from 1 to 65535, not 99999'
+      '/a2a connect needs a port from 1 to 65535 after the host'
     );
   });
 

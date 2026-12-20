@@ -248,7 +248,7 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
    */
   const remoteShellDecision = async (
     rung: 'manual' | 'assisted' | 'auto' | 'bypass',
-    call: { name?: string; agent?: string; deny?: string } = {}
+    call: { name?: string; agent?: string; deny?: string; allow?: string; unattributed?: true } = {}
   ) => {
     const verdict = { outcome: 'safe', reason: 'harmless' };
     rateShellCommandMock.mockResolvedValue(verdict);
@@ -256,7 +256,9 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
     const statusUpdate = vi.fn();
     const approvals = call.deny
       ? { mode: rung, deny: [{ type: 'shell', matcher: 'exact', pattern: call.deny }] }
-      : rung;
+      : call.allow
+        ? { mode: rung, allow: [{ type: 'shell', matcher: 'exact', pattern: call.allow }] }
+        : rung;
     const runner = await makeRunner(
       [],
       { approvals } as unknown as Partial<GthConfig>,
@@ -275,7 +277,9 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
     const decision = await decide({
       name: call.name ?? 'run_shell_command',
       args: { command: 'ls -la' },
-      origin: { kind: 'remote-agent', name: call.agent ?? 'remote', taskId: 'task-1' },
+      origin: call.unattributed
+        ? { kind: 'remote-agent', name: '', taskId: '', parentToolCallId: '', unattributed: true }
+        : { kind: 'remote-agent', name: call.agent ?? 'remote', taskId: 'task-1' },
     } as unknown as PendingToolInterrupt);
     const lines = statusUpdate.mock.calls.map(([, message]) => String(message));
     return { decision, human, lines };
@@ -338,6 +342,31 @@ describe('EXT-52: lean-backend run_shell_command approval gate (real createAgent
       expect(message).toContain('deny list');
     }
   );
+
+  /**
+   * GS2-123, review finding 3: a remote request whose mark named no agent or task is refused
+   * before anything judges it. Not the rung, an allow entry, the rater, `bypass`, or a person, who
+   * could not be told whose call it is.
+   */
+  it.each(['manual', 'auto', 'bypass'] as const)(
+    'GS2-123: at %s an unattributed remote call is refused unasked, an allow entry notwithstanding',
+    async (rung) => {
+      const { decision, human, lines } = await remoteShellDecision(rung, {
+        allow: 'ls -la',
+        unattributed: true,
+      });
+      expect(human).not.toHaveBeenCalled();
+      expect(rateShellCommandMock).not.toHaveBeenCalled();
+      expect(decision.type).toBe('reject');
+      expect((decision as { message?: string }).message).toContain('without saying which agent');
+      expect(lines.filter((line) => line.includes('Approved without asking'))).toEqual([]);
+    }
+  );
+
+  it('control: an attributed remote call at auto with the same allow entry still asks the person', async () => {
+    const { human } = await remoteShellDecision('auto', { allow: 'ls -la' });
+    expect(human).toHaveBeenCalledTimes(1);
+  });
 
   it('reject: the tool never executes, the model observes the rejection and the run ends cleanly', async () => {
     const runner = await makeRunner(['rm -rf ~/things']);

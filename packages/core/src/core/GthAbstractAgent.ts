@@ -275,16 +275,30 @@ function claimToolCallId(
 
 /**
  * GS2-25 — the `gthSubagent` mark on an interrupt value the `gth_subagent` tool raised, as a
- * {@link SubagentInterruptOrigin}, or `undefined` when the value carries none. A malformed mark is
- * treated as none: every field must be a non-empty string, because the name reaches the prompt
- * and an origin that names nothing would only make the request look attributed when it is not.
+ * {@link SubagentInterruptOrigin}, or `undefined` when the value carries none. Every field must be
+ * a non-empty string, because the name reaches the prompt and an origin that names nothing would
+ * only make the request look attributed when it is not. A malformed `gthSubagent` mark is treated
+ * as none. A malformed `gthRemoteAgent` mark is not: it yields a remote origin marked
+ * `unattributed`, which the approval gate refuses.
  */
 function readSubagentOrigin(value: unknown): SubagentInterruptOrigin | undefined {
   const local = (value as { gthSubagent?: unknown })?.gthSubagent;
   // GS2-125 — an `a2aAgents` tool lifting a remote agent's approval marks it `gthRemoteAgent`.
   const remote = (value as { gthRemoteAgent?: unknown })?.gthRemoteAgent;
+  // GS2-123 — a remote mark that is present but malformed still says the request came from
+  // another machine, and must never be judged as this session's own call, which is what "no
+  // origin" would mean. It is kept as remote and marked unattributed, and the gate refuses it.
+  const unattributedRemote: SubagentInterruptOrigin = {
+    kind: 'remote-agent',
+    name: '',
+    taskId: '',
+    parentToolCallId: '',
+    unattributed: true,
+  };
   const mark = local ?? remote;
-  if (!mark || typeof mark !== 'object') return undefined;
+  if (!mark || typeof mark !== 'object') {
+    return local === undefined && remote !== undefined ? unattributedRemote : undefined;
+  }
   const { name, taskId, parentToolCallId } = mark as Record<string, unknown>;
   if (
     typeof name !== 'string' ||
@@ -294,7 +308,7 @@ function readSubagentOrigin(value: unknown): SubagentInterruptOrigin | undefined
     typeof parentToolCallId !== 'string' ||
     parentToolCallId.length === 0
   ) {
-    return undefined;
+    return local === undefined ? unattributedRemote : undefined;
   }
   return local === undefined
     ? { kind: 'remote-agent', name, taskId, parentToolCallId }

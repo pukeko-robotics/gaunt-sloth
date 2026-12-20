@@ -6,6 +6,14 @@
       "kind": "class"
     },
     {
+      "name": "A2A_RESUMED_WITHOUT_EXCHANGE_ANSWER",
+      "kind": "string"
+    },
+    {
+      "name": "A2A_UNIDENTIFIED_TASK_ANSWER",
+      "kind": "string"
+    },
+    {
       "name": "AGUI_CONTEXT_COMPACTED_EVENT",
       "kind": "string"
     },

@@ -494,6 +494,12 @@ export interface SubagentInterruptOrigin {
   taskId: string;
   /** The parent's `gth_subagent` (or `a2a_agent_*`) tool-call id the child runs under. */
   parentToolCallId: string;
+  /**
+   * GS2-123 — set on a `remote-agent` origin whose mark was present but malformed, so it names no
+   * agent, task or call. The approval gate refuses such a request without asking anyone: it came
+   * from another machine, and with nothing to show for whose it is, no one can judge it.
+   */
+  unattributed?: true;
 }
 
 /**

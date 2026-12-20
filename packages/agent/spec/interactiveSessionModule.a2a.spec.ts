@@ -10,6 +10,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionConfig } from '#src/modules/interactiveSessionModule.js';
 import type { ServedTaskEvent } from '#src/modules/a2a/servedExecutor.js';
+import type { A2APeerConnection } from '#src/modules/a2aConnect.js';
+import type { A2AConnectTarget } from '#src/modules/a2aSlash.js';
 
 let inputs: string[] = [];
 const rlQuestionMock = vi.fn(async () => inputs.shift() ?? 'exit');
@@ -89,6 +91,9 @@ vi.mock('@gaunt-sloth/core/core/GthAgentRunner.js', () => ({
   }),
 }));
 
+/** When set, `apply` goes here instead of answering with a stand-in notice. */
+let applyThrough: ((peer: unknown, action: object) => Promise<unknown>) | undefined;
+
 /** The session's expose object, as a recorder. One per session; the latest is `exposed.at(-1)`. */
 const exposed: Array<{
   config: unknown;
@@ -106,10 +111,11 @@ vi.mock('#src/modules/a2aExpose.js', () => ({
     const session = {
       config: options.config,
       peer: options.peer,
-      apply: vi.fn(async (action: object) => ({
-        title: `applied ${JSON.stringify(action)}`,
-        lines: ['a line'],
-      })),
+      apply: vi.fn(async (action: object) =>
+        applyThrough
+          ? applyThrough(options.peer, action)
+          : { title: `applied ${JSON.stringify(action)}`, lines: ['a line'] }
+      ),
       shutdown: vi.fn(async () => {
         order.push('a2a shutdown');
       }),
@@ -201,6 +207,7 @@ beforeEach(() => {
   inputs = [];
   order.length = 0;
   exposed.length = 0;
+  applyThrough = undefined;
   initConfigMock.mockResolvedValue(resolvedConfig);
   runnerInstanceMock.init.mockResolvedValue(undefined);
   runnerInstanceMock.processMessages.mockResolvedValue('answer');
@@ -261,6 +268,67 @@ describe('interactiveSessionModule — /a2a (GS2-123)', () => {
       '/a2a connect takes one target; a token or header goes in an a2aAgents entry, never on ' +
         'the command line',
     ]);
+  });
+
+  /**
+   * Review finding 1: no `/a2a connect` notice repeats a target that did not parse as a port or
+   * host:port. The session log gets exactly the rows `displayNotice` is handed (`consoleUtils.ts`),
+   * so every argument of every console and file write is read here, with the connect going through
+   * the session's real `A2APeerConnection`. Fake, credential-shaped values, built at run time.
+   */
+  it('a credential-shaped connect target never reaches the console, the session log or the chat log', async () => {
+    const secrets = [
+      'ghp' + '_' + 'R'.repeat(36),
+      'eyJ' + 'hbGciOiJub25lIn0' + '.' + 'eyJzdWIiOiJ4In0' + '.' + 'J'.repeat(20),
+      'Authorization:Bearer_' + 'H'.repeat(24),
+      'token=' + 'T'.repeat(24),
+    ];
+    initConfigMock.mockResolvedValue({
+      ...resolvedConfig,
+      a2aAgents: { alpha: { agentId: 'alpha', agentUrl: 'http://127.0.0.1:1' } },
+    });
+    applyThrough = (peer, action) =>
+      (peer as A2APeerConnection).connect(
+        (action as { connect: { target: A2AConnectTarget } }).connect.target
+      );
+    await runSession([...secrets.map((s) => `/a2a connect ${s}`), 'exit']);
+    // The two name-shaped ones reach the real connection; the other two are refused as they parse.
+    expect(exposed.at(-1)!.apply).toHaveBeenCalledTimes(2);
+    const titles = noticeTitles();
+    expect(titles.filter((t) => t === 'No a2aAgents entry has that name')).toHaveLength(2);
+    expect(titles).toHaveLength(4);
+    const { appendToFile } = await import('@gaunt-sloth/core/utils/fileUtils.js');
+    const written = JSON.stringify([
+      ...Object.values(consoleUtilsMock).map((fn) => fn.mock.calls),
+      vi.mocked(appendToFile).mock.calls,
+    ]);
+    for (const secret of secrets) expect(written).not.toContain(secret.slice(-16));
+  });
+
+  /**
+   * The user guide says `/resume` keeps the connected peer. That holds because the session builds
+   * its peer connection and its resolvers once; a refactor that rebuilt either on `/resume` would
+   * drop the peer silently. A `/a2a connect` here fills the slot with a stand-in peer, and the
+   * `/a2a status` typed after `/resume` reads what the slot holds then.
+   */
+  it('/resume keeps the connected peer, in the same slot the a2a_peer tool reads', async () => {
+    const seen: unknown[] = [];
+    const standIn = { name: 'Reviewer', url: 'http://127.0.0.1:4200', client: {} };
+    applyThrough = async (peer, action) => {
+      const connection = peer as A2APeerConnection;
+      if ('connect' in action) connection.slot.set(standIn as never);
+      seen.push(connection.slot.current());
+      return { title: 'ok', lines: [] };
+    };
+    await runSession(['/a2a connect 4200', '/resume 3', '/a2a status', 'exit']);
+    expect(seen).toEqual([standIn, standIn]);
+    const { createResolvers } = await import('#src/resolvers.js');
+    expect(vi.mocked(createResolvers)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createResolvers)).toHaveBeenCalledWith({
+      a2aPeer: (exposed.at(-1)!.peer as A2APeerConnection).slot,
+    });
+    const { applyResumeTarget } = await import('#src/modules/sessionResume.js');
+    expect(vi.mocked(applyResumeTarget)).toHaveBeenCalledTimes(1);
   });
 
   it('serves the session’s own resolved config', async () => {

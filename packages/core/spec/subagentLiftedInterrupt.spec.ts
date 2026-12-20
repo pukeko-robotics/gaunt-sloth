@@ -119,6 +119,50 @@ describe('GS2-25 — a lifted subagent request', () => {
     }
   });
 
+  /**
+   * GS2-123, review finding 3: a malformed REMOTE mark is not "no mark". Read as none, the remote
+   * agent's request would be judged as this session's own call; it stays remote and is marked
+   * unattributed, for the gate to refuse.
+   */
+  it('keeps a malformed remote mark remote, unattributed, and claims no id for it', async () => {
+    for (const mark of [
+      { ...LIFT_MARK, taskId: '' },
+      { name: LIFT_MARK.name, parentToolCallId: LIFT_MARK.parentToolCallId },
+      { ...LIFT_MARK, name: 42 },
+      null,
+      'remote',
+    ]) {
+      const state = suspendedState(undefined);
+      const value = state.tasks[0].interrupts[0].value as Record<string, unknown>;
+      delete value.gthSubagent;
+      value.gthRemoteAgent = mark;
+      const agent = await makeAgent(state);
+      const pending = await agent.getPendingToolInterrupts(runConfig);
+      expect(pending[0]).toEqual({
+        name: 'write_file',
+        args: WRITE_ARGS,
+        origin: {
+          kind: 'remote-agent',
+          name: '',
+          taskId: '',
+          parentToolCallId: '',
+          unattributed: true,
+        },
+      });
+      // The parent's own call keeps its id.
+      expect(pending[1]).toEqual({ name: 'write_file', args: WRITE_ARGS, id: 'call_write' });
+    }
+  });
+
+  it('control: a well-formed remote mark is attributed', async () => {
+    const state = suspendedState(undefined);
+    const value = state.tasks[0].interrupts[0].value as Record<string, unknown>;
+    delete value.gthSubagent;
+    value.gthRemoteAgent = LIFT_MARK;
+    const pending = await (await makeAgent(state)).getPendingToolInterrupts(runConfig);
+    expect(pending[0].origin).toEqual({ kind: 'remote-agent', ...LIFT_MARK });
+  });
+
   it('is announced in the prompt sentence as the subagent, on every arm', async () => {
     const { approvalPromptHeader } = await import('#src/core/approvals/promptHeader.js');
     expect(

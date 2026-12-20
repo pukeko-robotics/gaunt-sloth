@@ -113,7 +113,22 @@ describe('/a2a connect — targets', () => {
       a2aAgents: { alpha: { agentId: 'a', agentUrl: 'http://127.0.0.1:1' } },
     });
     const notice = await connection.connect({ agent: 'beta' });
-    expect(notice.title).toBe('No a2aAgents entry is named beta');
+    expect(notice.title).toBe('No a2aAgents entry has that name');
+    expect(notice.lines[0]).toBe('Configured: alpha.');
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  // Review finding 1: a token pasted where a name belongs parses as a name, and the notice reaches
+  // the session log, so it lists the keys instead of repeating the name. Fake values.
+  it.each([
+    ['GitHub-token-shaped', 'ghp' + '_' + 'G'.repeat(36)],
+    ['JWT-shaped', 'eyJ' + 'hbGciOiJub25lIn0' + '.' + 'eyJzdWIiOiJ4In0' + '.' + 'S'.repeat(20)],
+  ])('an unknown %s name is not repeated, and the keys are listed', async (_kind, secret) => {
+    const { connection, createClient } = harness({
+      a2aAgents: { alpha: { agentId: 'a', agentUrl: 'http://127.0.0.1:1' } },
+    });
+    const notice = await connection.connect({ agent: secret });
+    expect(JSON.stringify(notice)).not.toContain(secret.slice(-16));
     expect(notice.lines[0]).toBe('Configured: alpha.');
     expect(createClient).not.toHaveBeenCalled();
   });
@@ -121,7 +136,7 @@ describe('/a2a connect — targets', () => {
   it('a name inherited from Object.prototype is not an entry', async () => {
     const { connection, createClient } = harness({ a2aAgents: {} });
     const notice = await connection.connect({ agent: 'constructor' });
-    expect(notice.title).toBe('No a2aAgents entry is named constructor');
+    expect(notice.title).toBe('No a2aAgents entry has that name');
     expect(createClient).not.toHaveBeenCalled();
   });
 });

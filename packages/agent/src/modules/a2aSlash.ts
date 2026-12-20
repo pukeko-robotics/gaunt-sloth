@@ -84,14 +84,16 @@ function connectPort(text: string): number | undefined {
  * `/a2a connect`'s one target. No URL form, for the reason in the module docs: a URL that still
  * reaches here (a scheme with no slashes, `http:4100`) is refused by name rather than read as a
  * host called `http`.
+ *
+ * **A refusal never repeats what was typed.** A target that is not a valid port or host:port is
+ * as likely to be a token pasted into the wrong place as a typo, and repeating it would put it in
+ * the transcript and the session log. So each refusal says what kind of target was expected, and
+ * only a target that parsed is ever shown back.
  */
 function parseConnectTarget(text: string): A2AConnectTarget | SlashCommandNotice {
-  const shown = neutralizeToOneLine(text);
   if (/^\d+$/.test(text)) {
     const port = connectPort(text);
-    return port === undefined
-      ? usage(`/a2a connect needs a port from 1 to ${MAX_PORT}, not ${shown}`)
-      : { port };
+    return port === undefined ? usage(`/a2a connect needs a port from 1 to ${MAX_PORT}`) : { port };
   }
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):/.exec(text)?.[1]?.toLowerCase();
   if (scheme !== undefined && URL_SCHEMES.has(scheme)) {
@@ -101,13 +103,11 @@ function parseConnectTarget(text: string): A2AConnectTarget | SlashCommandNotice
   if (hostPort) {
     const port = connectPort(hostPort[2]);
     return port === undefined
-      ? usage(
-          `/a2a connect needs a port from 1 to ${MAX_PORT}, not ${neutralizeToOneLine(hostPort[2])}`
-        )
+      ? usage(`/a2a connect needs a port from 1 to ${MAX_PORT} after the host`)
       : { host: hostPort[1], port };
   }
   if (AGENT_KEY.test(text)) return { agent: text };
-  return usage(`/a2a connect cannot read ${shown} as a port, host:port or a2aAgents name`);
+  return usage('/a2a connect needs a port, a host:port or the name of an a2aAgents entry');
 }
 
 /** How much of a served task's message its `started` line shows. */
@@ -151,8 +151,9 @@ export function parseA2AArgs(args: string[]): A2AAction | SlashCommandNotice {
       tone: 'warn',
     };
   }
+  // Not echoed either: a mistyped `connect` lands here with its target, which may be a token.
   return {
-    title: `Unknown /a2a form: ${neutralizeToOneLine(args.join(' '))}`,
+    title: 'Unknown /a2a form',
     lines: [A2A_USAGE],
     tone: 'warn',
   };
@@ -278,10 +279,14 @@ export function a2aNotGthPeerNotice(name: string, url: string): SlashCommandNoti
   };
 }
 
-/** `/a2a connect <name>` with no such `a2aAgents` entry. Nothing changed. */
-export function a2aUnknownPeerNotice(name: string, known: string[]): SlashCommandNotice {
+/**
+ * `/a2a connect <name>` with no such `a2aAgents` entry. Nothing changed. The name is not repeated:
+ * a token pasted where a name belongs reads as a name, and the notice reaches the session log.
+ * Listing the configured keys is enough to see the mistake.
+ */
+export function a2aUnknownPeerNotice(known: string[]): SlashCommandNotice {
   return {
-    title: `No a2aAgents entry is named ${clip(name, 60)}`,
+    title: 'No a2aAgents entry has that name',
     lines: [
       known.length === 0
         ? 'This profile configures no a2aAgents. Give a port or host:port instead, or add an ' +

@@ -84,6 +84,8 @@ export const APPROVAL_CAPTURE_MAX = 50;
  *   no rule claimed goes to the human on the rung's say-so. It is its own value rather than an
  *   absent one, because "the rung requires a person" is an answer and a blank field reads as the
  *   recorder having failed.
+ * - `unattributed-remote` — a remote agent's request whose mark named no agent or task, refused
+ *   before every other step because nobody could be shown whose call it is.
  */
 export type ApprovalDecidingStage =
   | 'not-gated'
@@ -96,7 +98,8 @@ export type ApprovalDecidingStage =
   | 'allow-tripwire'
   | 'rater'
   | 'tool-open-world-floor'
-  | 'unrated-rung';
+  | 'unrated-rung'
+  | 'unattributed-remote';
 
 /**
  * What became of the call, as the agent experienced it. `error` is its own value rather than an

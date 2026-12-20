@@ -123,7 +123,7 @@ export class A2APeerConnection {
     if ('agent' in target) {
       const entries = this.config.a2aAgents ?? {};
       const entry = Object.hasOwn(entries, target.agent) ? entries[target.agent] : undefined;
-      if (!entry) return a2aUnknownPeerNotice(target.agent, Object.keys(entries));
+      if (!entry) return a2aUnknownPeerNotice(Object.keys(entries));
       if (typeof entry.agentUrl !== 'string' || entry.agentUrl.length === 0) {
         return a2aConnectFailedNotice(
           `a2aAgents.${target.agent}`,
