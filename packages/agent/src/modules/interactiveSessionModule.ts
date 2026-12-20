@@ -69,6 +69,8 @@ import {
   backgroundOutputNotice,
   stopBackgroundCommandAsUser,
 } from '#src/modules/backgroundSlash.js';
+import { A2AExposeSession } from '#src/modules/a2aExpose.js';
+import { a2aTaskEventLine } from '#src/modules/a2aSlash.js';
 import {
   createInterface,
   error,
@@ -423,6 +425,10 @@ export async function createInteractiveSession(
     createResolvers(),
     resolveAgentFactory(config, 'lean')
   );
+  // GS2-123 — `/a2a`'s server, if the user exposes one. Built before the `try` so every exit below
+  // can stop it before `runner.cleanup()`; it serves nothing until `/a2a expose` is typed, and
+  // nothing restores it, so `--resume` never re-exposes.
+  const a2aExpose = new A2AExposeSession({ config });
 
   try {
     await runner.init(sessionConfig.mode, config, checkpointer.saver, {
@@ -459,6 +465,13 @@ export async function createInteractiveSession(
         `\nBackground command ended: ${describeBackgroundEnd(end)} ` +
           'The agent will see it with your next message.'
       );
+    });
+
+    // GS2-123 — a line per served task transition, as the TUI draws one in its transcript.
+    a2aExpose.subscribe((event) => {
+      const line = a2aTaskEventLine(event);
+      if (line.warn) displayWarning(`\n${line.text}`);
+      else displayInfo(`\n${line.text}`);
     });
 
     const rl = createInterface({ input, output });
@@ -902,6 +915,9 @@ export async function createInteractiveSession(
     const endSession = async () => {
       display('Exiting...');
       shouldExit = true;
+      // GS2-123 — the exposed server first: its tasks are cancelled and its runners released
+      // before this session's own runner is cleaned up.
+      await a2aExpose.shutdown();
       await runner.cleanup();
       stopSessionLogging();
       checkpointer.close();
@@ -1060,6 +1076,9 @@ export async function createInteractiveSession(
             } else {
               printNotice(await stopBackgroundCommandAsUser(backgroundRegistry, action.stop));
             }
+          } else if (result.a2a) {
+            // GS2-123 — `/a2a`, through the session object the TUI uses.
+            printNotice(await a2aExpose.apply(result.a2a));
           } else if (
             result.clearTranscript ||
             result.toggleDebug ||
@@ -1162,6 +1181,7 @@ export async function createInteractiveSession(
       }, 500);
     }
   } catch (err) {
+    await a2aExpose.shutdown();
     await runner.cleanup();
     stopSessionLogging();
     checkpointer.close();

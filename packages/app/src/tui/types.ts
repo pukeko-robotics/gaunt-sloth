@@ -30,7 +30,12 @@ import type { GthRunRecap } from '@gaunt-sloth/core/core/runRecap.js';
 import type { LiveNegotiationRound } from '@gaunt-sloth/core/core/shell/negotiation.js';
 import type { ApprovalDecisionCapture } from '@gaunt-sloth/core/core/shell/approvalCapture.js';
 import type { CommandNoticeTone } from '#src/tui/components/CommandNotice.js';
-import type { DebugDumpInput } from '@gaunt-sloth/agent/modules/slashCommands.js';
+import type {
+  DebugDumpInput,
+  SlashCommandNotice,
+} from '@gaunt-sloth/agent/modules/slashCommands.js';
+import type { A2AAction } from '@gaunt-sloth/agent/modules/a2aSlash.js';
+import type { ServedTaskEvent } from '@gaunt-sloth/agent/modules/a2a/servedExecutor.js';
 import type { ResumeResolution, ResumeTarget } from '@gaunt-sloth/agent/modules/sessionResume.js';
 import type { ConversationSummary } from '@gaunt-sloth/core/history/historyStore.js';
 import type { HistoryAvailability } from '@gaunt-sloth/core/history/historySlashProps.js';
@@ -159,6 +164,17 @@ export interface TuiAgent {
    * the session cannot run background commands.
    */
   getBackgroundCommands?(): BackgroundCommandRegistry | undefined;
+  /**
+   * GS2-123 — fulfil a parsed `/a2a`, resolving with the notice to commit. The session module backs
+   * it with the `A2AExposeSession` readline uses too. Optional so the fixture agent (no config, no
+   * server) may omit it; `/a2a` then says the session cannot serve A2A.
+   */
+  applyA2A?(action: A2AAction): Promise<SlashCommandNotice>;
+  /**
+   * GS2-123 — be told of each transition of a task the exposed agent serves, for a transcript line.
+   * Returns the unsubscribe. Optional for the same reason as {@link TuiAgent.applyA2A}.
+   */
+  subscribeA2ATaskEvents?(listener: (event: ServedTaskEvent) => void): () => void;
   /**
    * The user asked for this conversation to be forgotten: `/clear`, which by itself only empties
    * the on-screen transcript. The agent drops everything that is state of the conversation being

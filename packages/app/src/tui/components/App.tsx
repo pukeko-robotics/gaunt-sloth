@@ -107,6 +107,13 @@ import {
   type BackgroundAction,
 } from '@gaunt-sloth/agent/modules/backgroundSlash.js';
 import type { SlashCommandNotice } from '@gaunt-sloth/agent/modules/slashCommands.js';
+import {
+  a2aExposeFailedNotice,
+  a2aTaskEventLine,
+  a2aUnavailableNotice,
+  type A2AAction,
+} from '@gaunt-sloth/agent/modules/a2aSlash.js';
+import type { ServedTaskEvent } from '@gaunt-sloth/agent/modules/a2a/servedExecutor.js';
 import type { CommandNoticeTone } from '#src/tui/components/CommandNotice.js';
 import { TerminalSizeProvider, useTerminalSize } from '#src/tui/useTerminalSize.js';
 import { findMatches, scrollOffsetForLine, stepMatch } from '#src/tui/debugSearch.js';
@@ -1150,6 +1157,39 @@ export function App(props: TuiAppProps): React.ReactElement {
     applyBackgroundRef.current = applyBackground;
   });
 
+  /**
+   * GS2-123 — fulfil `/a2a` through the session's `A2AExposeSession` and commit the notice it
+   * resolves with. Awaited here, so the dispatch handler stays synchronous like every other effect.
+   */
+  const applyA2A = (action: A2AAction): void => {
+    if (!agent.applyA2A) {
+      commitBackgroundNotice(a2aUnavailableNotice());
+      return;
+    }
+    void agent
+      .applyA2A(action)
+      .then(commitBackgroundNotice, (error: unknown) =>
+        commitBackgroundNotice(
+          a2aExposeFailedNotice(error instanceof Error ? error.message : String(error))
+        )
+      );
+  };
+  const applyA2ARef = useRef(applyA2A);
+  // A system line per transition of a task the exposed agent serves, so the user can see their
+  // machine running someone else's request. The served agent's own status and model stream go to
+  // the debug log, never here (see `a2aExpose.ts`).
+  const pushA2ATaskEvent = (event: ServedTaskEvent): void =>
+    push({ kind: 'system', level: 'a2a', text: a2aTaskEventLine(event).text });
+  const pushA2ATaskEventRef = useRef(pushA2ATaskEvent);
+  useLayoutEffect(() => {
+    applyA2ARef.current = applyA2A;
+    pushA2ATaskEventRef.current = pushA2ATaskEvent;
+  });
+  useEffect(() => {
+    if (!agent.subscribeA2ATaskEvents) return;
+    return agent.subscribeA2ATaskEvents((event) => pushA2ATaskEventRef.current(event));
+  }, [agent]);
+
   const applyResume = useCallback(
     async (id?: ConversationRef | number): Promise<void> => {
       const commit = (notice: { title: string; lines: string[]; tone?: CommandNoticeTone }) =>
@@ -1620,6 +1660,10 @@ export function App(props: TuiAppProps): React.ReactElement {
         // [[EXT-220]] — `/background`: through a ref, so this handler needs no new dependency.
         if (result.background) {
           applyBackgroundRef.current(result.background);
+        }
+        // GS2-123 — `/a2a`: through a ref, as `/background` is.
+        if (result.a2a) {
+          applyA2ARef.current(result.a2a);
         }
         if (result.toggleDebug) {
           setDebugVisible((v) => {

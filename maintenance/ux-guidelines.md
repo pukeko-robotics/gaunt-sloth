@@ -270,6 +270,23 @@ unambiguous meaning — and there is no per-prompt "turn the gate down from here
   stop made from the list and an exit nobody asked for alike — and they start one agent turn once
   the list closes.
 
+## `/a2a` — serving the session to another agent (DL-4 transparency, DL-1 nothing important is silent)
+
+- **One notice set for both surfaces (DL-6).** Every form is fulfilled through `A2AExposeSession`
+  (`a2aExpose.ts`), and every word comes from `a2aSlash.ts`, so the TUI and readline print the same
+  notices.
+- **The expose notice says what was opened (DL-4).** The URL, the card URL, how callers
+  authenticate (with "any process on this machine can run the agent" when nothing is configured),
+  and who answers approvals. A person who typed one command learns everything that command exposed.
+- **A line per served task, never the served conversation (DL-1).** Started (the caller and the
+  first 80 characters), parked at an approval, completed, failed with its reason, cancelled. A
+  machine running someone else's request is never silent, and two conversations are never mixed in
+  one transcript. In the TUI the line is a `system` item tagged `a2a`. The served agent's own status
+  and model stream go to the debug log, never the screen: they would land over the frame or the
+  readline prompt.
+- **No status-bar segment yet.** The event stream has one consumer, so a segment, a dock or a debug
+  tab later replaces only that consumer.
+
 ## The resumed-conversation banner (DL-4 transparency)
 
 - **A stored path is named by what it is, never by a preposition of place.** The banner reports the

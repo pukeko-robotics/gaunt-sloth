@@ -2010,7 +2010,9 @@ curl -X POST http://localhost:3000/agents/default/run \
 
 Serve the Gaunt Sloth agent as an [A2A](https://a2a-protocol.org/) agent, so another agent (an ADK
 agent, or another gth with an [`a2aAgents`](configuration/mcp.md#a2a-agent-to-agent-protocol-support-experimental)
-entry) can hand it tasks.
+entry) can hand it tasks. From inside an interactive session, `/a2a expose` serves the same agent on
+`127.0.0.1` without a second terminal: see
+[Letting another agent talk to this session](guides/interactive-sessions.md#letting-another-agent-talk-to-this-session).
 
 ```bash
 gth api a2a [--port <port>] [--host <host>]

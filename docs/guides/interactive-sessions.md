@@ -118,6 +118,10 @@ there opens a searchable command menu. A few worth knowing:
   `v` or `o` to show the highlighted command's output, Delete or `x` to stop it, Esc to close. Typing
   does not filter the list. On the plain terminal surface it prints the list. Works while the agent
   is working
+- `/a2a` — serve this session's profile as an A2A agent on `127.0.0.1`, so another agent on this
+  machine can hand it tasks: `/a2a expose [port]`, `/a2a stop`, and `/a2a` or `/a2a status` to see
+  what is served. **Experimental.** See
+  [Letting another agent talk to this session](#letting-another-agent-talk-to-this-session)
 - `/mouse` — turn mouse reporting on or off (`/mouse off` to get text selection back)
 - `/debug-dump` — write a diagnostic archive for a bug report (see [debug-dump](../debug-dump.md))
 - `/exit` (or `/quit`) — leave the session
@@ -425,6 +429,59 @@ gth -w true code       # .gsloth/gth_<timestamp>_CODE.md (project root if no .gs
 gth -w true chat       # gth_<timestamp>_CHAT.md
 gth -w pairing.md code # a filename of your choosing
 ```
+
+## Letting another agent talk to this session
+
+> **Experimental.** A2A support may change in future releases.
+
+Say you have a `gth chat` session open on one project and want a `gth code` session in another
+terminal to ask it questions. In the chat session, expose it:
+
+```text
+/a2a expose 4100
+```
+
+It answers with where it is served, how callers authenticate and who answers approvals:
+
+```text
+Exposed over A2A at http://127.0.0.1:4100
+Agent card: http://127.0.0.1:4100/.well-known/agent-card.json
+Authentication: none. Any process on this machine can run the agent; set commands.api.a2a.token to require a token.
+Approvals: headless. A gated call fails its task, unless the caller opts in to answering it, as a gth client does.
+Remote messages run on a separate agent built from this profile, each in its own conversation; this conversation is not shared. A2A support is experimental.
+/a2a stop stops serving.
+```
+
+In the other project's `.gsloth.config.json`, point an
+[`a2aAgents`](../configuration/mcp.md#a2a-agent-to-agent-protocol-support-experimental) entry at
+that address, then start `gth code` there. The entry is read when the session starts, so add it
+first:
+
+```json
+{
+  "a2aAgents": {
+    "chat": { "agentId": "chat", "agentUrl": "http://127.0.0.1:4100" }
+  }
+}
+```
+
+The code session now has an `a2a_agent_chat` tool. When the exposed agent wants to run a tool that
+needs approval, the question appears in the code session's own approval prompt, naming the remote
+agent, and your answer decides it. The chat session shows a line for each task it is handed: when
+it starts (who sent it and the start of the message), waits for that approval, completes, fails
+with the reason, or is cancelled. In the chat session, `/a2a stop` stops serving and says how many
+tasks it cancelled.
+
+What gets served is a second agent built from the exposed session's configuration, the same agent
+[`gth api a2a`](../COMMANDS.md#api-a2a) would serve from it: it runs under the `api` command, so the
+`commands.api` settings apply, it has no shell tool, and it starts its own MCP servers. Each caller's
+messages go into a conversation of their own; your conversation in the session is not shared with
+them. The address is always `127.0.0.1`, whatever `commands.api.host` says; to serve on a network,
+use `gth api a2a`. Authentication and the approval mode come from `commands.api.a2a`, as for
+`gth api a2a`.
+
+Leaving the session stops the server. Nothing about it is restored: neither `--resume` nor
+`/resume` exposes a session again, and `/resume` leaves a running one serving.
 
 ## Related
 

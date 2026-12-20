@@ -52,6 +52,7 @@ import {
   type ConversationRef,
 } from '@gaunt-sloth/core/history/conversationRef.js';
 import { parseBackgroundArgs, type BackgroundAction } from '#src/modules/backgroundSlash.js';
+import { parseA2AArgs, type A2AAction } from '#src/modules/a2aSlash.js';
 
 /**
  * TUI-C63 — one advertised key binding: the keys as the user's keyboard spells them, and what
@@ -571,6 +572,12 @@ export interface SlashCommandResult {
    * the TUI opens its interactive list, readline prints the list.
    */
   background?: BackgroundAction;
+  /**
+   * GS2-123 — a request from `/a2a`, already parsed. Takes the `/background` route: the command
+   * cannot reach a server, so the surface fulfils it through `A2AExposeSession` (`a2aExpose.ts`)
+   * and commits the notice it resolves with.
+   */
+  a2a?: A2AAction;
   /** When true, the component quits the app (runs `onExit`). */
   exit?: boolean;
 }
@@ -2171,6 +2178,19 @@ export function createCommandRegistry(): SlashCommand[] {
         // entry and prints nothing.
         deferExitOutput(debugDumpExitLine(archiveDir, redact));
         return { notice: debugDumpNotice(archiveDir, redact) };
+      },
+    },
+    {
+      name: 'a2a',
+      // One line, for the reason `/autocompact` gives: the menu has no viewport.
+      description:
+        'Serve this session as an A2A agent on loopback (/a2a [status|expose [port]|stop])',
+      // Available mid-turn: none of its forms touches the session's own turn or thread. The served
+      // agent is a runner of its own, with conversations of its own (see `a2aExpose.ts`).
+      availableDuringRun: true,
+      run: (_ctx, args) => {
+        const parsed = parseA2AArgs(args);
+        return 'title' in parsed ? { notice: parsed } : { a2a: parsed };
       },
     },
   ];

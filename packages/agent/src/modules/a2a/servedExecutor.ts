@@ -136,8 +136,28 @@ export type ServedRunner = Pick<
   | 'cleanup'
 >;
 
+/**
+ * GS2-123 — one transition of a served task, for a surface that shows what the served agent is
+ * doing (`/a2a expose` draws a transcript line per event). Each task reports `started` once, then
+ * any number of `parked`, then exactly one of `completed`, `failed` or `cancelled`.
+ *
+ * `text` and `reason` are a remote caller's or a model's words: untrusted, and unbounded. A
+ * consumer neutralises and clips them before painting them.
+ */
+export type ServedTaskEvent =
+  | { kind: 'started'; taskId: string; principal: string; text: string }
+  | { kind: 'parked'; taskId: string; principal: string; calls: string[] }
+  | { kind: 'completed'; taskId: string; principal: string }
+  | { kind: 'failed'; taskId: string; principal: string; reason: string }
+  | { kind: 'cancelled'; taskId: string; principal: string };
+
 /** What the served executor needs. */
 export interface GthServedExecutorOptions {
+  /**
+   * GS2-123 — told of each task transition (see {@link ServedTaskEvent}). A listener that throws
+   * is logged and ignored: a display must never change how a task ends.
+   */
+  onTaskEvent?: (event: ServedTaskEvent) => void;
   /** Build and initialise one principal's runner. Called once per lane. */
   createRunner: () => Promise<ServedRunner>;
   /** The saver every runner was built with, for deleting conversations. */
@@ -181,6 +201,8 @@ interface ServedRun {
   readonly contextId: string;
   readonly threadId: string;
   readonly lane: Lane;
+  /** The caller, as the lane is keyed; carried for {@link ServedTaskEvent}. */
+  readonly principal: string;
   readonly mode: ServedApprovalMode;
   readonly controller: AbortController;
   /** The bus of the request currently being answered; a follow-up swaps it in. */
@@ -194,6 +216,8 @@ interface ServedRun {
   started: boolean;
   /** Set once the run has let go of its lane; releasing is done once. */
   released: boolean;
+  /** Set once a terminal {@link ServedTaskEvent} has been reported, so only one ever is. */
+  reported: boolean;
   /** Set while the run waits for the caller's answer. */
   parked?: (reply: ToolApprovalReply) => void;
   /** The request the run is parked on, while it is; a follow-up must bind to it. */
@@ -210,6 +234,7 @@ export class GthServedExecutor implements AgentExecutor {
   private readonly maxContexts: number;
   private readonly maxPrincipals: number;
   private spareRunner: ServedRunner | undefined;
+  private readonly onTaskEvent: ((event: ServedTaskEvent) => void) | undefined;
   /** Lanes in least-recently-used order. */
   private readonly lanes = new Map<string, Lane>();
   private readonly runs = new Map<string, ServedRun>();
@@ -221,6 +246,12 @@ export class GthServedExecutor implements AgentExecutor {
     this.maxContexts = options.maxContexts ?? DEFAULT_MAX_CONTEXTS;
     this.maxPrincipals = options.maxPrincipals ?? DEFAULT_MAX_PRINCIPALS;
     this.spareRunner = options.spareRunner;
+    this.onTaskEvent = options.onTaskEvent;
+  }
+
+  /** Tasks accepted and not yet ended: queued, running or parked. */
+  get tasksInFlight(): number {
+    return this.runs.size;
   }
 
   execute = async (ctx: RequestContext, bus: ExecutionEventBus): Promise<void> => {
@@ -250,6 +281,7 @@ export class GthServedExecutor implements AgentExecutor {
       contextId,
       threadId: servedThreadId(principal, contextId),
       lane,
+      principal,
       mode,
       controller: new AbortController(),
       bus,
@@ -258,11 +290,13 @@ export class GthServedExecutor implements AgentExecutor {
       cancelled: false,
       started: false,
       released: false,
+      reported: false,
       messageIds: new Set(ctx.userMessage?.messageId ? [ctx.userMessage.messageId] : []),
     };
     this.runs.set(taskId, run);
     lane.active++;
     const text = readText(ctx.userMessage);
+    this.report({ kind: 'started', taskId, principal, text });
     lane.queue = lane.queue.then(() => this.drive(run, text));
     await run.settled.promise;
   };
@@ -394,6 +428,7 @@ export class GthServedExecutor implements AgentExecutor {
       // finished task gets the answer, not every intermediate word the model said on the way.
       this.publishAnswer(run, last ? messageText(last) : '', false, true);
       this.status(run, TaskState.TASK_STATE_COMPLETED);
+      this.reportEnd(run, { kind: 'completed', taskId: run.taskId, principal: run.principal });
     } catch (error) {
       if (!run.cancelled) failure = await this.describeFailure(run, runner, error);
     } finally {
@@ -401,6 +436,12 @@ export class GthServedExecutor implements AgentExecutor {
       await this.dropThreadIfParked(run, runner, failure !== undefined);
       if (failure !== undefined) {
         this.status(run, TaskState.TASK_STATE_FAILED, this.agentMessage(run, [textPart(failure)]));
+        this.reportEnd(run, {
+          kind: 'failed',
+          taskId: run.taskId,
+          principal: run.principal,
+          reason: failure,
+        });
       }
       this.release(run);
     }
@@ -410,6 +451,11 @@ export class GthServedExecutor implements AgentExecutor {
   private release(run: ServedRun): void {
     if (run.released) return;
     run.released = true;
+    // A run that ends without a completion or a failure was cancelled: by the caller's cancel, or
+    // by `close` when the server stops. Both set `cancelled` before the run lets go.
+    if (run.cancelled) {
+      this.reportEnd(run, { kind: 'cancelled', taskId: run.taskId, principal: run.principal });
+    }
     this.runs.delete(run.taskId);
     run.lane.active--;
     run.parked = undefined;
@@ -432,6 +478,12 @@ export class GthServedExecutor implements AgentExecutor {
         TaskState.TASK_STATE_INPUT_REQUIRED,
         this.agentMessage(run, [dataPart(run.request)])
       );
+      this.report({
+        kind: 'parked',
+        taskId: run.taskId,
+        principal: run.principal,
+        calls: [pending.name],
+      });
       // The request is answered for now: the task is parked, and the caller's follow-up resumes it.
       run.settled.open();
       return reply;
@@ -540,6 +592,23 @@ export class GthServedExecutor implements AgentExecutor {
   private async dropThread(lane: Lane, threadId: string): Promise<void> {
     lane.threads.delete(threadId);
     await this.checkpointer.deleteThread(threadId);
+  }
+
+  /** Tell the listener, if any, of one transition. See {@link GthServedExecutorOptions.onTaskEvent}. */
+  private report(event: ServedTaskEvent): void {
+    if (!this.onTaskEvent) return;
+    try {
+      this.onTaskEvent(event);
+    } catch (error) {
+      debugLogError('A2A served task event listener', error);
+    }
+  }
+
+  /** Report a run's one terminal transition; a second (a cancel racing a completion) is dropped. */
+  private reportEnd(run: ServedRun, event: ServedTaskEvent): void {
+    if (run.reported) return;
+    run.reported = true;
+    this.report(event);
   }
 
   private status(run: ServedRun, state: TaskState, message?: Message): void {

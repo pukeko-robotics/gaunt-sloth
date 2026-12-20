@@ -82,7 +82,8 @@ import {
   displayWarning,
 } from '@gaunt-sloth/core/utils/consoleUtils.js';
 import { createResolvers } from '#src/resolvers.js';
-import { GthServedExecutor } from '#src/modules/a2a/servedExecutor.js';
+import { GthServedExecutor, type ServedTaskEvent } from '#src/modules/a2a/servedExecutor.js';
+import { StatusLevel, type StatusUpdateCallback } from '@gaunt-sloth/core/core/types.js';
 import { CALLER_APPROVALS_EXTENSION } from '#src/modules/a2a/callerApprovals.js';
 import { SYNTHESISED_AGENT_CARD_VERSION, toSdkAgentCard } from '#src/modules/a2a/agentCard.js';
 import {
@@ -215,7 +216,8 @@ const readRawBody = express.raw({ type: () => true, limit: HOOK_BODY_LIMIT });
 function accessMiddleware(
   auth: ServerAuth,
   authorize: A2AServerConfig['authorize'],
-  principals: WeakMap<Request, A2APrincipal>
+  principals: WeakMap<Request, A2APrincipal>,
+  warn: (message: string) => void
 ): RequestHandler {
   const needsBody = auth.kind === 'verify' || authorize !== undefined;
   const unauthorized = (res: Response, bearer: boolean) => {
@@ -242,7 +244,7 @@ function accessMiddleware(
         }
         principal = verdict.principal;
       } catch (error) {
-        displayWarning(`A2A verify hook threw, so the request was refused: ${errorText(error)}`);
+        warn(`A2A verify hook threw, so the request was refused: ${errorText(error)}`);
         return unauthorized(res, false);
       }
     } else {
@@ -254,7 +256,7 @@ function accessMiddleware(
       try {
         allowed = (await authorize({ principal, request: request! })) === true;
       } catch (error) {
-        displayWarning(`A2A authorize hook threw, so the request was refused: ${errorText(error)}`);
+        warn(`A2A authorize hook threw, so the request was refused: ${errorText(error)}`);
       }
       if (!allowed) {
         res.status(403).json({ error: 'Forbidden' });
@@ -344,6 +346,48 @@ export function buildServedAgentCard(
 }
 
 /**
+ * GS2-123 — what a caller embedding the server can change. `gth api a2a` passes none of these and
+ * behaves exactly as it does without them.
+ *
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2AServerOptions {
+  /**
+   * Where the served runners' status and the server's own lines go, instead of the console. An
+   * interactive session passes one, because a served agent writing to stdout would scribble over
+   * the TUI's frame or the readline prompt. The runners' raw model stream arrives here too, at
+   * `StatusLevel.STREAM`; the caller of the task receives it over A2A already.
+   */
+  statusCallback?: StatusUpdateCallback;
+  /** Told of each served task's transitions. See {@link ServedTaskEvent}. */
+  onTaskEvent?: (event: ServedTaskEvent) => void;
+}
+
+/**
+ * GS2-123 — a running A2A server, with what an embedding caller needs to report and stop it.
+ *
+ * @experimental A2A support is experimental and may change.
+ */
+export interface A2AServerHandle {
+  readonly server: Server;
+  /** The address the socket bound, as a URL. */
+  readonly url: string;
+  /** Where the agent card is served (under `publicUrl` when one is configured). */
+  readonly cardUrl: string;
+  /** How requests authenticate. */
+  readonly auth: 'none' | 'bearer' | 'verify';
+  /** `commands.api.a2a.approvalMode`, `headless` when unset. */
+  readonly approvalMode: 'headless' | 'bypass';
+  /** Tasks accepted and not yet ended: queued, running or parked. */
+  tasksInFlight(): number;
+  /**
+   * Stop serving: refuse new connections, drop open ones, cancel every task and release the
+   * served runners. Resolves once all of that is done, with how many tasks were cancelled.
+   */
+  stop(): Promise<{ cancelled: number }>;
+}
+
+/**
  * Start the A2A server.
  *
  * `host` is the interface to bind; its precedence is the argument (a caller's `--host`), then
@@ -356,8 +400,31 @@ export function buildServedAgentCard(
 export async function startA2AServer(
   config: GthConfig,
   port: number,
-  host?: string
+  host?: string,
+  options?: A2AServerOptions
 ): Promise<Server> {
+  return (await startA2AServerHandle(config, port, host, options)).server;
+}
+
+/**
+ * {@link startA2AServer}, resolving with a {@link A2AServerHandle} rather than the bare server, for
+ * a caller that has to report what it serves and stop it cleanly (`/a2a expose`).
+ *
+ * @experimental A2A support is experimental and may change.
+ */
+export async function startA2AServerHandle(
+  config: GthConfig,
+  port: number,
+  host?: string,
+  options: A2AServerOptions = {}
+): Promise<A2AServerHandle> {
+  const sink = options.statusCallback;
+  // The server's own lines: to the console for `gth api a2a`, to the sink when one is given.
+  const info = (message: string) => (sink ? sink(StatusLevel.INFO, message) : displayInfo(message));
+  const warn = (message: string) =>
+    sink ? sink(StatusLevel.WARNING, message) : displayWarning(message);
+  const fail = (message: string) =>
+    sink ? sink(StatusLevel.ERROR, message) : displayError(message);
   const requestedHost = host ?? config.commands?.api?.host ?? DEFAULT_API_HOST;
   const a2a: A2AServerConfig = config.commands?.api?.a2a ?? {};
   const auth = await resolveServerAuth(a2a);
@@ -389,7 +456,7 @@ export async function startA2AServer(
   // subagent slot. Built under `api`, with `answersApprovals`, so the agent interrupts on the
   // full gated set and the runner's gate decides each call.
   const createRunner = async () => {
-    const runner = new GthAgentRunner(defaultStatusCallback, createResolvers());
+    const runner = new GthAgentRunner(sink ?? defaultStatusCallback, createResolvers());
     try {
       await runner.init(A2A_AGENT_COMMAND, config, checkpointer, { answersApprovals: true });
     } catch (error) {
@@ -406,6 +473,7 @@ export async function startA2AServer(
     checkpointer,
     approvalMode: a2a.approvalMode,
     spareRunner,
+    onTaskEvent: options.onTaskEvent,
   });
 
   const principals = new WeakMap<Request, A2APrincipal>();
@@ -445,7 +513,7 @@ export async function startA2AServer(
     res.setHeader('Vary', 'A2A-Version');
     res.json(AgentCard.toJSON(card));
   });
-  app.use('/a2a', accessMiddleware(auth, a2a.authorize, principals));
+  app.use('/a2a', accessMiddleware(auth, a2a.authorize, principals, warn));
   app.use(A2A_JSONRPC_PATH, (req, res, next) =>
     bindings ? bindings.jsonRpc(req, res, next) : notReady(res)
   );
@@ -456,7 +524,10 @@ export async function startA2AServer(
   // From here the agent is built and may hold MCP connections and child processes. Every way out
   // that does not hand back a running server releases them, or the error is printed and the
   // process stays alive on them.
-  const releaseAgent = () => executor.close().catch(() => undefined);
+  // Once only, and shared: the server's `close` event and `stop` below both ask, and the second
+  // must wait for the first rather than find the lanes already cleared and return early.
+  let released: Promise<void> | undefined;
+  const releaseAgent = () => (released ??= executor.close().catch(() => undefined));
   const server = await new Promise<Server>((resolve, reject) => {
     let settled = false;
     // As in `startAgUiServer`: the listen callback also runs for a bind that failed, so the
@@ -468,7 +539,7 @@ export async function startA2AServer(
     });
     listening.on('error', (err: Error) => {
       if (settled) {
-        displayError(`A2A server error: ${err.message}`);
+        fail(`A2A server error: ${err.message}`);
         return;
       }
       settled = true;
@@ -509,19 +580,49 @@ export async function startA2AServer(
     void releaseAgent();
   });
 
-  displayInfo(`A2A server listening at http://${formatUrlHost(bound.address)}:${bound.port}`);
-  displayInfo(`A2A agent card: ${baseUrl}${A2A_AGENT_CARD_PATH}`);
+  const url = `http://${formatUrlHost(bound.address)}:${bound.port}`;
+  const cardUrl = `${baseUrl}${A2A_AGENT_CARD_PATH}`;
+  info(`A2A server listening at ${url}`);
+  info(`A2A agent card: ${cardUrl}`);
   if (auth.kind === 'none') {
-    displayInfo(
+    info(
       `A2A server is bound to ${bound.address}, a loopback address, and has no authentication: ` +
         `any process on this machine can run the agent. Set commands.api.a2a.token to require one.`
     );
   } else if (!isLoopbackAddress(bound.address)) {
-    displayWarning(
+    warn(
       `A2A server is bound to ${bound.address}, which is not a loopback address, so any host ` +
         `that can route to it can reach this server on port ${bound.port}. Requests must ` +
         `authenticate (${auth.kind === 'bearer' ? 'bearer token' : 'verify hook'}).`
     );
   }
-  return server;
+
+  /**
+   * Both `close` and `closeAllConnections`, in that order. `close` alone stops new connections but
+   * waits for open ones, and a streaming request (`message/stream`, or a task parked at
+   * `input-required` with its stream open) holds one for as long as the task lives, so the stop
+   * would hang on exactly the task it is meant to cancel. The executor's teardown (cancel every
+   * run, answer parked approvals, clean up the runners) hangs off the server's `close` event,
+   * which fires only once every connection is gone. `closeAllConnections` is in every Node this
+   * repo supports (`engines` is 24 and up; it arrived in 18.2).
+   */
+  const stop = async (): Promise<{ cancelled: number }> => {
+    const cancelled = executor.tasksInFlight;
+    await new Promise<void>((done) => {
+      server.close(() => done());
+      server.closeAllConnections();
+    });
+    await releaseAgent();
+    return { cancelled };
+  };
+
+  return {
+    server,
+    url,
+    cardUrl,
+    auth: auth.kind,
+    approvalMode: a2a.approvalMode ?? 'headless',
+    tasksInFlight: () => executor.tasksInFlight,
+    stop,
+  };
 }

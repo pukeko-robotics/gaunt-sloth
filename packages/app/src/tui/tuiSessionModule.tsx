@@ -54,6 +54,7 @@ import { createApprovalBridge, createAttackHaltBridge } from '#src/tui/approvalB
 import type { LiveNegotiationRound } from '@gaunt-sloth/core/core/shell/negotiation.js';
 import { describeBackgroundEnd } from '@gaunt-sloth/core/core/shell/backgroundCommands.js';
 import { subscribeBackgroundCountFor } from '#src/tui/backgroundCount.js';
+import { A2AExposeSession } from '@gaunt-sloth/agent/modules/a2aExpose.js';
 import {
   collectMcpOverview,
   renderHistory,
@@ -646,6 +647,13 @@ async function runTuiSession(
   // (not an in-place mutation) so nothing else that already captured `config` is affected.
   const agentConfig: GthConfig = { ...config, output: { ...config.output, header: 'debug' } };
 
+  // GS2-123 — `/a2a`'s server, if the user exposes one. Served from `config`, the session's own
+  // resolved profile, not `agentConfig`: the header rung forced above is for this TUI's notice
+  // surface, and the served agent's status goes to the debug log anyway. Declared out here so the
+  // catch path can stop it too; it serves nothing until `/a2a expose`, and nothing restores it, so
+  // `--resume` never re-exposes.
+  const a2aExpose = new A2AExposeSession({ config });
+
   // TUI-C37 — declared out here so the catch path can tear the terminal back down too. A throw
   // between render and unmount is exactly when a terminal gets left in mouse-reporting mode.
   let mouseSession: MouseSession | undefined;
@@ -803,6 +811,14 @@ async function runTuiSession(
       // [[EXT-220]] — `/background`. Optional-called for the same reason as the two above.
       getBackgroundCommands() {
         return runner.getBackgroundCommands?.();
+      },
+      // GS2-123 — `/a2a`, through the session object readline uses too. `/resume` never reaches
+      // it: the served conversations are the server's own, so resuming this one leaves them be.
+      applyA2A(action) {
+        return a2aExpose.apply(action);
+      },
+      subscribeA2ATaskEvents(listener) {
+        return a2aExpose.subscribe(listener);
       },
       takeHarnessTurn() {
         const notice = runner.takeHarnessNotice?.() ?? null;
@@ -973,6 +989,9 @@ async function runTuiSession(
           // this. Before `runner.cleanup()`, which is the ordering: the suspended run is released
           // first, then cleaned up.
           answerOpenPrompts();
+          // GS2-123 — the exposed server next, so its tasks are cancelled and its runners
+          // released before this session's own runner is cleaned up.
+          await a2aExpose.shutdown();
           await runner.cleanup();
           stopSessionLogging();
         }}
@@ -1012,6 +1031,7 @@ async function runTuiSession(
     // <App> never reached its own quit, so `onExit` above never ran and this is the only teardown
     // there is. The same closure as that path, in the same position before `runner.cleanup()`.
     answerOpenPrompts();
+    await a2aExpose.shutdown();
     await runner.cleanup();
     stopSessionLogging();
     throw err;
