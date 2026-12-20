@@ -98,10 +98,11 @@ export function backgroundSegment(count: number | undefined): string | null {
  *
  * **Last on the running row's text, so it gives way first.** It is appended after the interrupt
  * hint inside the same `truncate-end` text, so on a narrow terminal the render clips it before
- * `(Esc to interrupt)`, which says how to stop the run and outranks a count (only at the hint's own
-width does the clip's `…` take the hint's last cell). The row's other rules
- * hold unchanged: at every rung but `bypass` the approvals badge shrinks before this text does, as
- * it does before the idle segments; at `bypass` the badge holds and this text's tail goes.
+ * `(Esc to interrupt)`, which says how to stop the run and outranks a count. One edge: at the
+ * width that exactly fits the hint plus whatever holds beside it (nothing, or the `⚡ Bypass` badge
+ * at `bypass`), the clip's `…` takes the hint's last cell. The row's other rules hold unchanged:
+ * at every rung but `bypass` the approvals badge shrinks before this text does, as it does before
+ * the idle segments; at `bypass` the badge holds and this text's tail goes.
  */
 export function subagentSegment(count: number | undefined): string | null {
   return count !== undefined && count > 0 ? `subagents: ${count}` : null;

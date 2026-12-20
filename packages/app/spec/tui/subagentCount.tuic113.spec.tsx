@@ -241,8 +241,11 @@ describe('TUI-C113 — the App', () => {
     );
     await vi.waitFor(() => expect(lastFrame()).toContain('subagents: 1'));
     stdin.write(ESC);
+    // No assertion on the idle frame here: the idle row never draws the count, so one would pass
+    // with or without the settle. Nothing on screen today tells a settle at this turn's end from
+    // one at the next turn's start (the debug panel draws `running` and `stopped` alike), so this
+    // test proves only that the settle lands before turn 2's running row, asserted below.
     await vi.waitFor(() => expect(lastFrame()).toContain('turns: 1'));
-    expect(lastFrame()).not.toContain('subagents:');
 
     stdin.write('again');
     await vi.waitFor(() => expect(lastFrame()).toContain('> again'));

@@ -817,22 +817,23 @@ row and never draws this line.
   clipped before the turn counter when the row is too narrow); a spinner +
   `Thinking… (Esc to interrupt)` while a turn runs, followed by **`subagents: N`** while N subagent
   dispatches are running (absent at zero, on the running row because a dispatch only runs inside a
-  turn, and last on it so it is clipped before the interrupt hint). Keep it to one line and free of streaming
-  progress (that belongs to the live turn) so it never flickers. **The running label names a
-  different wait when there is one (DL-1, DL-4):** the `activity` prop replaces `Thinking…` while
-  something other than the model holds the turn, so a rated command is not reported as the model
-  thinking for the length of the rater's budget. The label is drawn in the same `truncate-end`
-  `<Text>`, so the row budget is unchanged whatever it says, and it must not contain the word
-  `Thinking` — the PTY suite counts rows carrying that word to prove the reasoning panels. It names the approvals mode in its
-  display spelling, and at `bypass` additionally carries the yellow **`⚡ Bypass`** badge in both
-  states (see `/approvals`). **One line is enforced, not assumed (DL-7):** the dock's row budget in
-  `App.tsx` counts the bar as one row, so every `<Text>` on it truncates with `…` rather than
-  wrapping, and exactly one part of the row sits in a `flexShrink={0}` box so the rest gives way
-  to it. That part is the leading text, so that the badge, not the model, is what shrinks — except
-  at `bypass`, where the **`⚡ Bypass`** badge is the part that holds and the leading text's tail
-  shrinks instead: a badge clipped to `⚡ …` would hide the one posture with no gate at all. The
-  same rule holds the hint row at the foot of the dock to one line: it truncates from the end of
-  the scroll note, keeping the exit instruction at the front.
+  turn, and after the interrupt hint in the row's text so it is clipped before the hint). Keep it
+  to one line and free of streaming progress (that belongs to the live turn) so it never
+  flickers. **The running label names a different wait when there is one (DL-1, DL-4):** the
+  `activity` prop replaces `Thinking…` while something other than the model holds the turn, so a
+  rated command is not reported as the model thinking for the length of the rater's budget. The
+  label is drawn in the same `truncate-end` `<Text>`, so the row budget is unchanged whatever it
+  says, and it must not contain the word `Thinking` — the PTY suite counts rows carrying that word
+  to prove the reasoning panels. It names the approvals mode in its display spelling, and at
+  `bypass` additionally carries the yellow **`⚡ Bypass`** badge in both states (see `/approvals`).
+  **One line is enforced, not assumed (DL-7):** the dock's row budget in `App.tsx` counts the bar
+  as one row, so every `<Text>` on it truncates with `…` rather than wrapping, and exactly one
+  part of the row sits in a `flexShrink={0}` box so the rest gives way to it. That part is the
+  leading text, so that the badge, not the model, is what shrinks — except at `bypass`, where the
+  **`⚡ Bypass`** badge is the part that holds and the leading text's tail shrinks instead: a
+  badge clipped to `⚡ …` would hide the one posture with no gate at all. The same rule holds the
+  hint row at the foot of the dock to one line: it truncates from the end of the scroll note,
+  keeping the exit instruction at the front.
 - **The bar gives things up in a fixed order before it truncates (DL-6 consistency, DL-7 graceful
   degradation).** The model half is the shared `modelProviderLabel` spelling the run header and
   launch banner use, so all three say `model (provider)` and none of them invents a second one.
