@@ -1,8 +1,8 @@
 {
   "llm": {
     "type": "openai",
-    "model": "gpt-5-mini",
-    "reasoning": { "effort": "minimal" }
+    "model": "gpt-6-luna",
+    "reasoning": { "effort": "none" }
   },
   "commands": {
     "api": {

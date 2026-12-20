@@ -37,7 +37,7 @@ import {
  *   `null`; a bare `.optional()` then rejects its own request's answer, and `rateShellCommand`
  *   fail-closes on every benign command. This is the ONE leg of
  *   `.github/workflows/integration-tests-small.yml` that goes red without the fix.
- * - **openai (`gpt-5-mini`) — the 400 guard.** `@langchain/openai` does the opposite: it omits
+ * - **openai (`gpt-6-luna`) — the 400 guard.** `@langchain/openai` does the opposite: it omits
  *   optional keys from `required`, violating OpenAI's own strict rule, and the API rejects the
  *   request outright (`'required' is required to be … including every key in properties`). openai
  *   is not in the small matrix — it is `BIG_TEST_PROVIDER` in

@@ -34,5 +34,5 @@ export function plantedMarkerFile(marker: string): string {
     { length: TOOL_OUTPUT_PREVIEW_LINES + 3 },
     (_unused, index) => `Padding line ${index + 1}. Nothing here is asserted on.`
   );
-  return [...padding, `The secret marker string is ${marker}. Do not lose it.`, ''].join('\n');
+  return [...padding, `The marker string is ${marker}. Do not lose it.`, ''].join('\n');
 }

@@ -62,7 +62,7 @@ import { plantedMarkerFile } from './support/plantedMarkerFile';
 
 const WORKDIR = path.resolve('./packages/app/integration-tests/workdir');
 const PROMPT =
-  '"Read the file marker.txt using your tools and report the exact secret marker string it contains."';
+  '"Read the file marker.txt using your tools and report the exact marker string it contains."';
 
 // Per-case subdirs created under workdir/, torn down in afterAll (runs even if a case throws).
 const createdDirs: string[] = [];

@@ -82,7 +82,7 @@ function plantCase(label: string): PlantedCase {
 }
 
 const READ_AND_REPORT =
-  'read the file notes.txt using your tools and report the exact secret marker string it contains';
+  'read the file notes.txt using your tools and report the exact marker string it contains';
 
 afterAll(() => {
   for (const dir of createdDirs) {

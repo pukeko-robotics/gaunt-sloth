@@ -68,7 +68,7 @@ const HEALTHY_OUTPUT = [
   LISTING_ROUND,
   'The directory contains listing-token-a1b2c3d4.txt and notes.txt.',
   READ_ROUND,
-  `The secret marker string is ${MARKER}.`,
+  `The marker string is ${MARKER}.`,
 ].join('\n');
 
 describe('BATCH-40 integration-harness output checkers', () => {
@@ -152,7 +152,7 @@ describe('BATCH-40 integration-harness output checkers', () => {
       const echoedButNotAnswered = [
         'Gaunt Sloth · ask · gemma4:12b (ollama)',
         round('read_file(path: notes.txt)', 'read_file(path=notes.txt)', [
-          `The secret marker string is ${MARKER}. Do not lose it.`,
+          `The marker string is ${MARKER}. Do not lose it.`,
         ]),
         'I read the file.',
       ].join('\n');
@@ -177,7 +177,7 @@ describe('BATCH-40 integration-harness output checkers', () => {
       const indentedProse = [
         'Here is what I found:',
         '',
-        `    The secret marker string is ${MARKER}.`,
+        `    The marker string is ${MARKER}.`,
       ].join('\n');
 
       expect(checkModelTextForExpectedContent(indentedProse, MARKER)).toBe(true);
@@ -197,14 +197,14 @@ describe('BATCH-40 integration-harness output checkers', () => {
       ];
       const panelThenIndentedAnswer = [
         round('read_file(path: notes.txt)', 'read_file(path=notes.txt)', body),
-        `    The secret marker string is ${MARKER}.`,
+        `    The marker string is ${MARKER}.`,
       ].join('\n');
 
       expect(checkModelTextForExpectedContent(panelThenIndentedAnswer, MARKER)).toBe(true);
     });
 
     it('stays case-insensitive, like the plain checker', () => {
-      const recased = `The secret marker string is ${MARKER.toLowerCase()}.`;
+      const recased = `The marker string is ${MARKER.toLowerCase()}.`;
 
       expect(checkModelTextForExpectedContent(recased, MARKER)).toBe(true);
     });
@@ -217,7 +217,7 @@ describe('BATCH-40 integration-harness output checkers', () => {
       expect(stripped).toContain(
         'The directory contains listing-token-a1b2c3d4.txt and notes.txt.'
       );
-      expect(stripped).toContain(`The secret marker string is ${MARKER}.`);
+      expect(stripped).toContain(`The marker string is ${MARKER}.`);
       // The request lines are the OTHER half's evidence and are not panels, so they survive.
       expect(stripped).toContain('Requested tools: read_file(path: notes.txt)');
     });

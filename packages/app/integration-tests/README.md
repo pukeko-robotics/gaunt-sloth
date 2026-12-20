@@ -61,14 +61,15 @@ entries pinning different models — `google-genai` and `google-genai-flash-lite
 `vertexai-preview`. Any new name must be added to `setup-config.js`'s `validConfigs`, which
 exits 1 on an unknown name before vitest starts.
 
-### The `openai` config pins minimal reasoning effort
+### The `openai` config pins the lowest reasoning effort
 
-`configs/openai.gsloth.config.json` sets `llm.reasoning.effort` to `minimal`, and it must keep it.
-On `gpt-5-mini` a strict `json_schema` request whose schema has a nullable inside an array item can
-enter an unterminated constrained decode: the model emits closing punctuation for ever, no HTTP
-response is ever produced, and the call dies at whatever budget the caller set. It is probabilistic
-— roughly four attempts in five on that shape at default effort — so it reads as provider flakiness
-rather than as anything reproducible. `minimal` is the only setting measured to remove it.
+`configs/openai.gsloth.config.json` sets `llm.reasoning.effort` to `none`, the lowest setting
+OpenAI's current models accept (they reject `minimal` with a 400), and it must keep it. At default
+effort a strict `json_schema` request whose schema has a nullable inside an array item can enter an
+unterminated constrained decode: the model emits closing punctuation for ever, no HTTP response is
+ever produced, and the call dies at whatever budget the caller set. It is probabilistic, so it reads
+as provider flakiness rather than as anything reproducible. The lowest effort setting is what avoids
+it.
 
 Reasoning effort is a generation setting: it cannot change the schema that is sent, so it does not
 weaken what `structuredOutput.xx-small.it.ts` guards on this provider (a request the API rejects for

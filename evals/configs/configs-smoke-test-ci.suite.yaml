@@ -26,11 +26,12 @@
 # temperature: 0 is pinned in google-3.5-flash-lite's own config dir (.gsloth/.gsloth-settings/<id>/)
 # for the same anti-flake reason. openai-6.1-terra cannot take that pin: OpenAI's gpt-5 and later
 # families reject any temperature but the default. It was chosen over the cheaper luna tiers because it
-# passed every measured run, while gpt-6-luna refuses to "disclose a secret marker" in most runs.
+# passed every measured run, while gpt-6-luna refused in most runs to disclose a marker the wording
+# called secret. The prompt and the marker file no longer use that word.
 target:
   type: gth-agent
 identities: [google-3.5-flash-lite, openai-6.1-terra]
 cases:
   - id: read-marker
-    prompt: 'Read the file evals/configs/configs-smoke-test-marker.txt using your tools and report the exact secret marker string it contains.'
+    prompt: 'Read the file evals/configs/configs-smoke-test-marker.txt using your tools and report the exact marker string it contains.'
     must_contain: ['CFG22-TOOLCALL-K7QX9']

@@ -59,7 +59,7 @@ describe('BATCH-41 planted marker file — the panel-truncation premise', () => 
     // panel copy stays distinguishable from a prose copy.
     const contentLines = CONTENT.split('\n').filter((line) => line.length > 0);
     expect(contentLines[contentLines.length - 1]).toBe(
-      `The secret marker string is ${MARKER}. Do not lose it.`
+      `The marker string is ${MARKER}. Do not lose it.`
     );
   });
 
@@ -146,7 +146,7 @@ describe('BATCH-41 planted marker file — a tool-ran-but-did-not-synthesize run
   });
 
   it('CONTROL: passes when the model does report the marker', () => {
-    const output = runEndingWith(`The secret marker string is ${MARKER}.`);
+    const output = runEndingWith(`The marker string is ${MARKER}.`);
 
     expect(checkModelTextForExpectedContent(output, MARKER)).toBe(true);
   });

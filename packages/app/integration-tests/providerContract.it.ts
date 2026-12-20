@@ -75,7 +75,7 @@ describe.skipIf(!process.env.ANTHROPIC_API_KEY)(
   }
 );
 
-// OpenAI also enforces single-leading-system. Cheap (gpt-5-mini) and OPENAI_API_KEY is already in
+// OpenAI also enforces single-leading-system. Cheap (gpt-6-luna) and OPENAI_API_KEY is already in
 // the integration-tests CI env, so this variant is live in CI with no new secret. Gated the same way.
 describe.skipIf(!process.env.OPENAI_API_KEY)(
   'Provider contract: OpenAI (single-leading-system, GS2-64 regression guard)',
